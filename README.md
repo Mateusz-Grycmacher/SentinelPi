@@ -13,6 +13,7 @@ Models are not in the repository:
 
 ```bash
 tools/download_models.sh          # default model (--all: every model from the benchmark)
+mkdir -p -m 700 recordings state  # clips and arming state: only your user (not created by Docker as root)
 docker compose up --build
 ```
 
@@ -20,6 +21,7 @@ Preview (annotated stream): http://localhost:8080/
 
 ## Raspberry Pi 5 (arm64)
 ```bash
+mkdir -p -m 700 recordings state
 docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d --build
 ```
 Uses the CSI camera via `picamera2` (full sensor FOV of Camera Module 3 Wide), MJPEG stream on port 8080.

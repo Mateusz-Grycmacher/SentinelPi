@@ -1,6 +1,7 @@
 """SentinelPi main loop: camera -> Edge TPU model -> alarm -> outputs."""
 
 import logging
+import os
 import signal
 import time
 from pathlib import Path
@@ -42,6 +43,16 @@ def _snapshot(frame_bgr, boxes):
         return None
 
 
+def _warn_if_shared(path):
+    """Clips and the arming state should not be readable by other users of the host."""
+    try:
+        mode = os.stat(path).st_mode
+    except OSError:
+        return
+    if mode & 0o077:
+        log.warning("%s is accessible to other users (mode %o): run  chmod 700  on it on the host", path, mode & 0o777)
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = Config.from_env()
@@ -65,6 +76,9 @@ def main():
         log.warning("PANEL_PIN not set: the panel only shows the stream and the system is always armed")
         arming = Arming(exit_delay=0, entry_delay=0)
     log.info("Arming: %s", arming.mode)
+
+    for path in (cfg.record_dir, cfg.state_dir):
+        _warn_if_shared(path)
 
     detector = create_detector(cfg)
     alarm = Alarm(cfg.threshold, cfg.alarm_frames, cfg.clear_frames, cfg.clear_margin)
