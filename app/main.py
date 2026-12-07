@@ -11,6 +11,7 @@ from .alarm import INTRUSION, Alarm
 from .camera import create_camera
 from .config import Config
 from .detector import create_detector
+from .notifier import create_notifier
 from .outputs import MjpegServer
 from .recorder import Recorder
 from .uploader import Uploader
@@ -61,6 +62,7 @@ def main():
             on_file=uploader.notify,
         )
     uploader.start()
+    notifier = create_notifier(cfg).start()
     stream = MjpegServer(cfg.stream_port, cfg.jpeg_quality).start()
     camera = create_camera(cfg).start()
 
@@ -73,7 +75,8 @@ def main():
             # min(camera fps, inference fps).
             seq, frame_rgb = camera.read(seq)
             result = detector.predict(frame_rgb)
-            alarm.update(result.person_score)
+            if alarm.update(result.person_score) == INTRUSION:
+                notifier.intrusion()
             meter.tick()
 
             frame_bgr = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR)
@@ -98,6 +101,7 @@ def main():
         if recorder:
             recorder.close()
         uploader.stop()
+        notifier.stop()
         stream.close()
         log.info("Stopped")
 

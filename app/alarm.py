@@ -36,5 +36,4 @@ class Alarm:
         self.state, self.since = state, time.time()
         self._hits = self._misses = 0
         log.warning("Alarm state -> %s (score %.2f)", state, score)
-        # TODO: hook for SMS / push notification
         return state

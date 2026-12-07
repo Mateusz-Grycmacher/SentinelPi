@@ -235,7 +235,8 @@ __marimo__/
 # IDE
 .idea/
 
-# Intrusion clips and upload credentials
+# Intrusion clips, upload and SMS credentials
 /recordings/
 /secrets/*
 !/secrets/upload.env.example
+!/secrets/sms.env.example

@@ -1,6 +1,7 @@
 """Runtime configuration read from environment variables."""
 
 import os
+import re
 from dataclasses import dataclass, field
 
 
@@ -11,6 +12,18 @@ def _env(name, default, cast=str):
 
 def _int_tuple(value):
     return tuple(int(v) for v in value.replace(" ", "").split(",") if v)
+
+
+def _phone_numbers(value):
+    numbers = []
+    for raw in re.split(r"[,;]", value):
+        number = re.sub(r"[\s()-]", "", raw)
+        if not number:
+            continue
+        if not re.fullmatch(r"\+?[0-9]{6,15}", number):
+            raise ValueError(f"Bad phone number in SMS_NUMBERS: {raw.strip()!r}")
+        numbers.append(number)
+    return tuple(dict.fromkeys(numbers))
 
 
 def _bool(value):
@@ -50,6 +63,19 @@ class Config:
     upload_secret: str = field(default="", repr=False)
     upload_timeout: float = 120.0
 
+    # SMS alerts through a Teltonika router (RutOS REST API)
+    sms_numbers: tuple = field(default=(), repr=False)  # e.g. ("+48600100200", "+48600300400")
+    sms_router_url: str = ""  # e.g. https://192.168.1.1
+    sms_user: str = ""
+    sms_password: str = field(default="", repr=False)
+    sms_modem: str = ""  # e.g. "2-1"; empty = router's primary modem
+    sms_tls_verify: bool = True
+    sms_tls_fingerprint: str = ""  # SHA-256 of the router certificate (pinning)
+    sms_text: str = "SentinelPi: ALARM - wykryto osobe {time}"
+    sms_cooldown: float = 600.0  # no new alert within this many seconds of the last one
+    sms_max_per_day: int = 10  # alerts per day (each alert = one SMS per number)
+    sms_timeout: float = 15.0
+
     @classmethod
     def from_env(cls):
         return cls(
@@ -78,4 +104,15 @@ class Config:
             upload_url=_env("UPLOAD_URL", cls.upload_url),
             upload_secret=_env("UPLOAD_SECRET", cls.upload_secret),
             upload_timeout=_env("UPLOAD_TIMEOUT", cls.upload_timeout, float),
+            sms_numbers=_env("SMS_NUMBERS", cls.sms_numbers, _phone_numbers),
+            sms_router_url=_env("SMS_ROUTER_URL", cls.sms_router_url),
+            sms_user=_env("SMS_USER", cls.sms_user),
+            sms_password=_env("SMS_PASSWORD", cls.sms_password),
+            sms_modem=_env("SMS_MODEM", cls.sms_modem),
+            sms_tls_verify=_env("SMS_TLS_VERIFY", cls.sms_tls_verify, _bool),
+            sms_tls_fingerprint=_env("SMS_TLS_FINGERPRINT", cls.sms_tls_fingerprint),
+            sms_text=_env("SMS_TEXT", cls.sms_text),
+            sms_cooldown=_env("SMS_COOLDOWN", cls.sms_cooldown, float),
+            sms_max_per_day=_env("SMS_MAX_PER_DAY", cls.sms_max_per_day, int),
+            sms_timeout=_env("SMS_TIMEOUT", cls.sms_timeout, float),
         )

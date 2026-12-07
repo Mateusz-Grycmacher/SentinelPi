@@ -22,9 +22,11 @@ services:
       - ./recordings:/app/recordings
       - /etc/localtime:/etc/localtime:ro  # local time in clip names and timestamps
 
-    # UPLOAD_URL / UPLOAD_SECRET for the Google Drive upload (see README), not committed
+    # Google Drive upload and SMS credentials (see README), not committed
     env_file:
       - path: ./secrets/upload.env
+        required: false
+      - path: ./secrets/sms.env
         required: false
 
     ports:
