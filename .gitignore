@@ -1,3 +1,6 @@
+# Local dirs
+/packages
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -221,3 +224,23 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local datasets / eval results
+/data/
+
+# Models are downloaded with tools/download_models.sh, not committed
+/models/*.tflite
+/app/models/
+
+# IDE
+.idea/
+
+# Intrusion clips, arming state and credentials (panel PIN, upload / e-mail, SMS, Telegram, ntfy)
+/recordings/
+/state/
+/secrets/*
+!/secrets/panel.env.example
+!/secrets/upload.env.example
+!/secrets/sms.env.example
+!/secrets/telegram.env.example
+!/secrets/ntfy.env.example

@@ -1,0 +1,64 @@
+# Dev setup (laptop). Preview: http://localhost:8080/
+services:
+  person-detector:
+    build:
+      context: .
+      args:
+        WITH_PICAMERA2: "0"
+    image: sentinelpi:dev
+    container_name: person-detector
+    restart: "no"
+    # Needed for the Coral: on the first inference it re-enumerates on USB
+    # (1a6e:089a -> 18d1:9302), so /dev/bus/usb is mounted as a volume.
+    privileged: true
+
+    devices:
+      - /dev/video0:/dev/video0
+
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+      - ./app:/app/app
+      - ./models:/app/models:ro
+      - ./recordings:/app/recordings
+      - ./state:/app/state                # arming state (armed / disarmed)
+      - /etc/localtime:/etc/localtime:ro  # local time in clip names and timestamps
+
+    # Panel PIN, Drive upload / e-mail, SMS, Telegram and ntfy credentials (see README), not committed.
+    # A missing file only disables its feature (no panel.env: always armed, stream without login).
+    env_file:
+      - path: ./secrets/panel.env
+        required: false
+      - path: ./secrets/upload.env
+        required: false
+      - path: ./secrets/sms.env
+        required: false
+      - path: ./secrets/telegram.env
+        required: false
+      - path: ./secrets/ntfy.env
+        required: false
+
+    ports:
+      - "8080:8080"
+
+    environment:
+      CAMERA_SOURCE: opencv
+      CAMERA_DEVICE: /dev/video0
+      CAMERA_WIDTH: "1280"
+      CAMERA_HEIGHT: "720"
+      MODEL_PATH: /app/models/ssdlite_mobiledet_coco_qat_postprocess_edgetpu.tflite
+      TTA_ROTATIONS: ""
+      THRESHOLD: "0.5"
+      ALARM_FRAMES: "3"
+      CLEAR_FRAMES: "10"
+      STREAM_PORT: "8080"
+      RECORD: "1"
+      RECORD_FPS: "5"
+      RECORD_WIDTH: "960"
+      PRE_ROLL: "5"
+      POST_ROLL: "10"
+      MAX_CLIP: "30"
+      NOTIFY_CHANNELS: "sms,mail,telegram,ntfy"   # person alarm
+      MOTION: "1"
+      MOTION_CHANNELS: "mail,telegram,ntfy"       # motion alarm
+      EXIT_DELAY: "30"
+      ENTRY_DELAY: "0"

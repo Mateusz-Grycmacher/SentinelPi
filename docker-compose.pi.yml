@@ -1,0 +1,21 @@
+# Raspberry Pi 5 override:
+#   docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d --build
+services:
+  person-detector:
+    build:
+      args:
+        WITH_PICAMERA2: "1"
+    image: sentinelpi:pi
+    restart: unless-stopped
+    devices: !reset []
+    volumes: !override
+      - /dev/bus/usb:/dev/bus/usb
+      - /dev:/dev                    # libcamera needs /dev/media*, /dev/video*, /dev/dma_heap
+      - /run/udev:/run/udev:ro       # libcamera device enumeration
+      - ./app:/app/app
+      - ./models:/app/models:ro
+      - ./recordings:/app/recordings
+      - ./state:/app/state                # arming state (armed / disarmed)
+      - /etc/localtime:/etc/localtime:ro  # local time in clip names and timestamps
+    environment:
+      CAMERA_SOURCE: picamera2

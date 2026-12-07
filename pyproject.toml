@@ -1,0 +1,51 @@
+[project]
+name = "sentinelpi"
+version = "0.1.0"
+description = "Person / intrusion detection on Raspberry Pi 5 + Google Coral Edge TPU"
+readme = "README.md"
+# Same Python as the container (debian:bookworm) - the Coral wheels are built for cp311.
+requires-python = "==3.11.*"
+# Runtime deps mirror the Dockerfile. Running on the host with a Coral additionally
+# needs the system package libedgetpu1-std (github.com/feranick/libedgetpu, 16.0TF2.17.1).
+dependencies = [
+    "numpy>=1.24.4,<2",
+    "opencv-python-headless==4.10.0.84",
+    "tflite-runtime==2.17.1",
+    "pycoral==2.0.3",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+]
+# Model training / conversion (stage 2) - not installed by default: `uv sync --group train`
+train = [
+    "tensorflow==2.17.1",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+# Coral wheels exist only for Linux x86_64 (dev laptop) and aarch64 (Raspberry Pi).
+environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64'",
+]
+
+[tool.uv.sources]
+tflite-runtime = [
+    { url = "https://github.com/feranick/TFlite-builds/releases/download/v2.17.1/tflite_runtime-2.17.1-cp311-cp311-linux_x86_64.whl", marker = "platform_machine == 'x86_64'" },
+    { url = "https://github.com/feranick/TFlite-builds/releases/download/v2.17.1/tflite_runtime-2.17.1-cp311-cp311-linux_aarch64.whl", marker = "platform_machine == 'aarch64'" },
+]
+pycoral = [
+    { url = "https://github.com/feranick/pycoral/releases/download/2.0.3TF2.17.1/pycoral-2.0.3-cp311-cp311-linux_x86_64.whl", marker = "platform_machine == 'x86_64'" },
+    { url = "https://github.com/feranick/pycoral/releases/download/2.0.3TF2.17.1/pycoral-2.0.3-cp311-cp311-linux_aarch64.whl", marker = "platform_machine == 'aarch64'" },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
