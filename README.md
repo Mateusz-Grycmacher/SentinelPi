@@ -38,7 +38,11 @@ Connect the Coral directly to a USB 3 port (no hub) and use the official 5 A PSU
 | `CLEAR_FRAMES` | `10` | consecutive frames below `THRESHOLD - CLEAR_MARGIN` to clear |
 | `CLEAR_MARGIN` | `0.1` | hysteresis |
 | `TTA_ROTATIONS` | empty | extra passes on rotated frames, e.g. `90` (benchmark: hurts, more false positives) |
-| `STREAM_PORT` | `8080` | MJPEG port |
+| `STREAM_PORT` | `8080` | web panel / MJPEG port |
+| `PANEL_PIN` | empty | panel PIN, set in `secrets/panel.env`; empty = stream without login, system always armed |
+| `PANEL_SESSION_DAYS` | `30` | how long a login lasts on the phone |
+| `EXIT_DELAY` / `ENTRY_DELAY` | `30` / `0` | seconds to leave after arming / to disarm after a detection before the alert goes out (0 = alert at once) |
+| `STATE_DIR` | `/app/state` | arming state file (mounted from `./state`, survives restarts) |
 | `RECORD` | `1` | save intrusion clips |
 | `RECORD_FPS` / `RECORD_WIDTH` / `RECORD_CRF` | `5` / `960` / `28` | clip frame rate, width and H.264 quality (higher CRF = smaller file) |
 | `PRE_ROLL` / `POST_ROLL` | `5` / `10` | seconds before the first and after the last detection |
@@ -59,6 +63,40 @@ Connect the Coral directly to a USB 3 port (no hub) and use the official 5 A PSU
 | `NTFY_TOPIC` / `NTFY_TOKEN` | empty | ntfy topic (long, random) and optional access token, set in `secrets/ntfy.env` |
 | `NTFY_URL` / `NTFY_PRIORITY` | `https://ntfy.sh` / `5` | ntfy server, notification priority 1–5 (5 = urgent) |
 | `NTFY_IMAGE` | `0` | `1` = attach the snapshot to ntfy too (by default it goes only by e-mail) |
+
+## Arming and disarming (web panel)
+With `PANEL_PIN` set, `http://<pi>:8080/` asks for the PIN and shows the state, **Uzbrój** / **Rozbrój**
+buttons and the preview.
+
+| State | Detection | Recording | Alerts |
+|---|---|---|---|
+| `DISARMED` | runs (preview) | no | no |
+| `ARMING` (`EXIT_DELAY`, 30 s) | runs | no | no - time to leave and lock the door |
+| `ARMED` | runs | yes, from the first detection | at once (or after `ENTRY_DELAY` unless disarmed) |
+
+- **Leaving:** open the panel on the phone, press **Uzbrój**, leave within 30 s. A person still in
+  view when the exit delay ends triggers the alert.
+- **Coming back:** disarm on the phone before opening the door (the panel works as soon as the phone
+  is in the camper's Wi-Fi). With the default `ENTRY_DELAY=0` the alert goes out at the first
+  detection. `ENTRY_DELAY=30` gives 30 s to disarm after entering: the clip is still recorded and
+  uploaded, the alert is cancelled, and an intruder who leaves within the 30 s still triggers it.
+- The state is saved in `./state/arming.json`, so a restart or a power cut keeps the system armed.
+  The very first start (no file) is armed; a damaged file also means armed.
+- Without `PANEL_PIN` nothing can disarm the system: it is always armed, without delays.
+
+Setup:
+```
+cp secrets/panel.env.example secrets/panel.env && chmod 600 secrets/panel.env   # set PANEL_PIN
+docker compose up -d
+```
+
+Security:
+- Every page, the stream and the API need the login. The session cookie is `HttpOnly` and
+  `SameSite=Strict`, arm / disarm also need a custom header, so another web page cannot use them.
+- After 5 wrong PINs the login is locked for 30 s, doubling with every further wrong PIN (max 5 min).
+- The panel is plain HTTP: the PIN is as private as the Wi-Fi it travels over (WPA2/WPA3, strong
+  password). To use it from outside the camper, connect through a VPN (e.g. WireGuard or Teltonika
+  RMS VPN on the router); never forward port 8080 to the internet.
 
 ## Intrusion clips and Google Drive upload
 When `INTRUSION` is raised and a person is detected, the app saves to `recordings/`:
@@ -236,7 +274,8 @@ Using the Coral directly on the host also needs the system library `libedgetpu1-
 ## Code layout
 `app/main.py` (loop) · `camera.py` (threaded capture, latest frame only) · `detector.py`
 (Edge TPU models, common `predict() -> person_score`) · `alarm.py` (hysteresis state machine) ·
-`overlay.py` · `outputs.py` (MJPEG server) · `recorder.py` (pre/post-roll clips, ffmpeg) ·
+`arming.py` (armed / disarmed, exit and entry delay) · `auth.py` (panel PIN, sessions) ·
+`overlay.py` · `outputs.py` (web panel, MJPEG) · `recorder.py` (pre/post-roll clips, ffmpeg) ·
 `uploader.py` (outbox → Apps Script) · `notifier.py` (alert dispatch, CLI) · `alerts/` (`sms.py` Teltonika,
 `mail.py` via Apps Script, `telegram.py` bot, `ntfy.py` push) · `config.py`; `tools/drive_upload.gs` (Drive and e-mail endpoint)
 

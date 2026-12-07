@@ -15,6 +15,7 @@ services:
       - ./app:/app/app
       - ./models:/app/models:ro
       - ./recordings:/app/recordings
+      - ./state:/app/state                # arming state (armed / disarmed)
       - /etc/localtime:/etc/localtime:ro  # local time in clip names and timestamps
     environment:
       CAMERA_SOURCE: picamera2

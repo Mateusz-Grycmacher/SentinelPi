@@ -64,3 +64,36 @@ def test_secret_not_in_repr(monkeypatch):
     cfg = Config.from_env()
     assert cfg.upload_secret == "do-not-print-me"
     assert "do-not-print-me" not in repr(cfg)
+
+
+def test_private_urls_and_pin_not_in_repr(monkeypatch):
+    monkeypatch.setenv("UPLOAD_URL", "https://script.google.com/macros/s/private-id/exec")
+    monkeypatch.setenv("PANEL_PIN", "246810")
+    text = repr(Config.from_env())
+    assert "private-id" not in text and "246810" not in text
+
+
+def test_entry_delay_defaults_to_zero(monkeypatch):
+    monkeypatch.delenv("ENTRY_DELAY", raising=False)
+    assert Config.from_env().entry_delay == 0.0
+
+
+def test_panel_and_arming_settings(monkeypatch):
+    monkeypatch.setenv("PANEL_PIN", " 246810 ")
+    monkeypatch.setenv("EXIT_DELAY", "45")
+    monkeypatch.setenv("ENTRY_DELAY", "10")
+    monkeypatch.setenv("PANEL_SESSION_DAYS", "7")
+    monkeypatch.setenv("STATE_DIR", "/tmp/s")
+    cfg = Config.from_env()
+    assert (cfg.panel_pin, cfg.exit_delay, cfg.entry_delay, cfg.panel_session_days, cfg.state_dir) == (
+        "246810",
+        45.0,
+        10.0,
+        7.0,
+        "/tmp/s",
+    )
+
+
+def test_exit_delay_default(monkeypatch):
+    monkeypatch.delenv("EXIT_DELAY", raising=False)
+    assert Config.from_env().exit_delay == 30.0

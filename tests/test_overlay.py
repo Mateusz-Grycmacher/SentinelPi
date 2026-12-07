@@ -32,3 +32,19 @@ def test_rec_and_queue_indicators():
     marked = draw(CLEAR, recording=True, pending=3)
     assert (marked[30, 640 - 70] == overlay.RED).all()
     assert (marked[440:470, 400:640] != plain[440:470, 400:640]).any()
+
+
+def test_arming_label():
+    assert overlay._arming_label({"mode": "DISARMED", "exit_left": 0, "entry_left": None}) == (
+        "DISARMED",
+        overlay.GREEN,
+    )
+    assert overlay._arming_label({"mode": "ARMING", "exit_left": 41.6, "entry_left": None})[0] == "ARMING 42s"
+    assert overlay._arming_label({"mode": "ARMED", "exit_left": 0, "entry_left": None}) == ("ARMED", overlay.RED)
+    assert overlay._arming_label({"mode": "ARMED", "exit_left": 0, "entry_left": 12.2})[0] == "ENTRY 12s"
+
+
+def test_arming_state_is_drawn():
+    plain = draw(CLEAR)
+    marked = draw(CLEAR, arming={"mode": "ARMED", "exit_left": 0, "entry_left": None})
+    assert (marked[50:85, 400:640] != plain[50:85, 400:640]).any()

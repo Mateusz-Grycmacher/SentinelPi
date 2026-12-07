@@ -20,11 +20,14 @@ services:
       - ./app:/app/app
       - ./models:/app/models:ro
       - ./recordings:/app/recordings
+      - ./state:/app/state                # arming state (armed / disarmed)
       - /etc/localtime:/etc/localtime:ro  # local time in clip names and timestamps
 
-    # Drive upload / e-mail, SMS, Telegram and ntfy credentials (see README), not committed.
-    # A missing file only disables its alert channel.
+    # Panel PIN, Drive upload / e-mail, SMS, Telegram and ntfy credentials (see README), not committed.
+    # A missing file only disables its feature (no panel.env: always armed, stream without login).
     env_file:
+      - path: ./secrets/panel.env
+        required: false
       - path: ./secrets/upload.env
         required: false
       - path: ./secrets/sms.env
@@ -55,3 +58,5 @@ services:
       POST_ROLL: "10"
       MAX_CLIP: "30"
       NOTIFY_CHANNELS: "sms,mail,telegram,ntfy"
+      EXIT_DELAY: "30"
+      ENTRY_DELAY: "0"

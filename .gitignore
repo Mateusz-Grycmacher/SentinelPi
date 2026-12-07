@@ -235,9 +235,11 @@ __marimo__/
 # IDE
 .idea/
 
-# Intrusion clips and credentials (upload / e-mail, SMS, Telegram, ntfy)
+# Intrusion clips, arming state and credentials (panel PIN, upload / e-mail, SMS, Telegram, ntfy)
 /recordings/
+/state/
 /secrets/*
+!/secrets/panel.env.example
 !/secrets/upload.env.example
 !/secrets/sms.env.example
 !/secrets/telegram.env.example

@@ -11,7 +11,22 @@ YELLOW = (0, 255, 255)
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
 
-def draw(frame, result, alarm, threshold, cam_fps, inf_fps, recording=False, pending=0):
+ORANGE = (0, 165, 255)
+
+
+def _arming_label(status):
+    """Text and colour of the arming state (ASCII only: OpenCV fonts have no Polish letters)."""
+    mode = status["mode"]
+    if mode == "DISARMED":
+        return "DISARMED", GREEN
+    if mode == "ARMING":
+        return f"ARMING {status['exit_left']:.0f}s", ORANGE
+    if status.get("entry_left") is not None:
+        return f"ENTRY {status['entry_left']:.0f}s", RED
+    return "ARMED", RED
+
+
+def draw(frame, result, alarm, threshold, cam_fps, inf_fps, recording=False, pending=0, arming=None):
     h, w = frame.shape[:2]
     alarm_on = alarm.state == INTRUSION
     color = RED if alarm_on else GREEN
@@ -41,6 +56,9 @@ def draw(frame, result, alarm, threshold, cam_fps, inf_fps, recording=False, pen
     if recording:
         cv2.circle(frame, (w - 70, 30), 9, RED, -1)
         cv2.putText(frame, "REC", (w - 55, 38), FONT, 0.7, RED, 2)
+    if arming is not None:
+        text, arm_color = _arming_label(arming)
+        cv2.putText(frame, text, (w - 230, 75), FONT, 0.8, arm_color, 2)
     if pending:
         cv2.putText(frame, f"upload queue: {pending}", (w - 230, h - 20), FONT, 0.6, YELLOW, 2)
 

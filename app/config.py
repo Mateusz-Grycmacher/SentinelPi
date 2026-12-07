@@ -73,6 +73,13 @@ class Config:
     stream_port: int = 8080
     jpeg_quality: int = 80
 
+    # Arming from the web panel (needs PANEL_PIN; without it the system is always armed)
+    panel_pin: str = field(default="", repr=False)
+    panel_session_days: float = 30.0  # stay logged in on the phone this long
+    exit_delay: float = 30.0  # seconds to leave and lock the door after "arm"
+    entry_delay: float = 0.0  # seconds to disarm after a detection before the alert goes out (0 = at once)
+    state_dir: str = "/app/state"  # arming state survives restarts and power cuts
+
     record: bool = True  # save intrusion clips
     record_dir: str = "/app/recordings"
     record_fps: float = 5.0
@@ -83,7 +90,7 @@ class Config:
     max_clip: float = 30.0  # longer intrusions are split into parts of this length
     keep_uploaded_mb: int = 1000  # local copies of uploaded files kept up to this size
 
-    upload_url: str = ""  # Apps Script web app /exec URL
+    upload_url: str = field(default="", repr=False)  # Apps Script web app /exec URL (keep private)
     upload_secret: str = field(default="", repr=False)
     upload_timeout: float = 120.0
 
@@ -139,6 +146,11 @@ class Config:
             clear_margin=_env("CLEAR_MARGIN", cls.clear_margin, float),
             stream_port=_env("STREAM_PORT", cls.stream_port, int),
             jpeg_quality=_env("JPEG_QUALITY", cls.jpeg_quality, int),
+            panel_pin=_env("PANEL_PIN", cls.panel_pin).strip(),
+            panel_session_days=_env("PANEL_SESSION_DAYS", cls.panel_session_days, float),
+            exit_delay=_env("EXIT_DELAY", cls.exit_delay, float),
+            entry_delay=_env("ENTRY_DELAY", cls.entry_delay, float),
+            state_dir=_env("STATE_DIR", cls.state_dir),
             record=_env("RECORD", cls.record, _bool),
             record_dir=_env("RECORD_DIR", cls.record_dir),
             record_fps=_env("RECORD_FPS", cls.record_fps, float),
