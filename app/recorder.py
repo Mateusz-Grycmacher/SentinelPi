@@ -31,6 +31,20 @@ FONT = cv2.FONT_HERSHEY_SIMPLEX
 PART_SUFFIX = ".part"
 
 
+def snapshot_jpeg(frame_bgr, boxes, t, width=960):
+    """JPEG of a clean frame scaled to ``width``, with the detection boxes and the time drawn on it."""
+    h, w = frame_bgr.shape[:2]
+    scale = min(1.0, width / w)
+    img = cv2.resize(frame_bgr, (round(w * scale) // 2 * 2, round(h * scale) // 2 * 2), interpolation=cv2.INTER_AREA)
+    h, w = img.shape[:2]
+    for xmin, ymin, xmax, ymax, _score in boxes:
+        cv2.rectangle(img, (int(xmin * w), int(ymin * h)), (int(xmax * w), int(ymax * h)), RED, 2)
+    stamp = datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M:%S")
+    cv2.putText(img, stamp, (10, h - 12), FONT, 0.6, (0, 0, 0), 4)
+    cv2.putText(img, stamp, (10, h - 12), FONT, 0.6, WHITE, 1)
+    return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
+
+
 def recording_dirs(root):
     root = Path(root)
     dirs = {name: root / name for name in ("tmp", "outbox", "uploaded", "failed")}
@@ -168,18 +182,7 @@ class Recorder:
                 self._open_segment(t)
 
     def _encode(self, frame_bgr, boxes, t):
-        h, w = frame_bgr.shape[:2]
-        scale = min(1.0, self.width / w)
-        img = cv2.resize(
-            frame_bgr, (round(w * scale) // 2 * 2, round(h * scale) // 2 * 2), interpolation=cv2.INTER_AREA
-        )
-        h, w = img.shape[:2]
-        for xmin, ymin, xmax, ymax, _score in boxes:
-            cv2.rectangle(img, (int(xmin * w), int(ymin * h)), (int(xmax * w), int(ymax * h)), RED, 2)
-        stamp = datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M:%S")
-        cv2.putText(img, stamp, (10, h - 12), FONT, 0.6, (0, 0, 0), 4)
-        cv2.putText(img, stamp, (10, h - 12), FONT, 0.6, WHITE, 1)
-        return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
+        return snapshot_jpeg(frame_bgr, boxes, t, self.width)
 
     def _start(self, t, jpeg):
         self.recording = True

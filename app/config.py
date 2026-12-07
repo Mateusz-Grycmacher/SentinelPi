@@ -1,8 +1,11 @@
 """Runtime configuration read from environment variables."""
 
+import logging
 import os
 import re
 from dataclasses import dataclass, field
+
+log = logging.getLogger(__name__)
 
 
 def _env(name, default, cast=str):
@@ -15,15 +18,36 @@ def _int_tuple(value):
 
 
 def _phone_numbers(value):
+    """Valid numbers, deduplicated; a malformed entry is skipped (with a warning), not fatal."""
     numbers = []
     for raw in re.split(r"[,;]", value):
         number = re.sub(r"[\s()-]", "", raw)
         if not number:
             continue
         if not re.fullmatch(r"\+?[0-9]{6,15}", number):
-            raise ValueError(f"Bad phone number in SMS_NUMBERS: {raw.strip()!r}")
+            log.warning("SMS_NUMBERS: %r is not a phone number - skipped", raw.strip())
+            continue
         numbers.append(number)
     return tuple(dict.fromkeys(numbers))
+
+
+def _chat_ids(value):
+    """Telegram chat ids (negative for groups); a malformed entry is skipped with a warning."""
+    ids = []
+    for raw in re.split(r"[,;\s]+", value):
+        if not raw:
+            continue
+        if not re.fullmatch(r"-?[0-9]{1,20}", raw):
+            log.warning("TELEGRAM_CHAT_IDS: %r is not a chat id - skipped", raw)
+            continue
+        ids.append(int(raw))
+    return tuple(dict.fromkeys(ids))
+
+
+def _names(value):
+    """Comma/space separated lowercase names; "none" = empty list."""
+    names = tuple(n for n in re.split(r"[,;\s]+", value.strip().lower()) if n)
+    return () if names == ("none",) else names
 
 
 def _bool(value):
@@ -63,6 +87,14 @@ class Config:
     upload_secret: str = field(default="", repr=False)
     upload_timeout: float = 120.0
 
+    # Intrusion alerts: channels in this order; missing configuration only skips a channel
+    notify_channels: tuple = ("sms", "mail", "telegram", "ntfy")
+    alert_text: str = "SentinelPi: ALARM - wykryto osobę {time}"  # SMS drops the Polish letters itself
+    alert_image: bool = True  # snapshot for mail / Telegram (ntfy only with NTFY_IMAGE=1)
+    alert_cooldown: float = 600.0  # no new alert within this many seconds of the last one
+    alert_max_per_day: int = 10  # alerts per day (one alert = one message per recipient and channel)
+    alert_retry_for: float = 1800.0  # a failed delivery is retried for this long
+
     # SMS alerts through a Teltonika router (RutOS REST API)
     sms_numbers: tuple = field(default=(), repr=False)  # e.g. ("+48600100200", "+48600300400")
     sms_router_url: str = ""  # e.g. https://192.168.1.1
@@ -71,10 +103,25 @@ class Config:
     sms_modem: str = ""  # e.g. "2-1"; empty = router's primary modem
     sms_tls_verify: bool = True
     sms_tls_fingerprint: str = ""  # SHA-256 of the router certificate (pinning)
-    sms_text: str = "SentinelPi: ALARM - wykryto osobe {time}"
-    sms_cooldown: float = 600.0  # no new alert within this many seconds of the last one
-    sms_max_per_day: int = 10  # alerts per day (each alert = one SMS per number)
     sms_timeout: float = 15.0
+
+    # E-mail alerts through the Apps Script (UPLOAD_URL / UPLOAD_SECRET); recipients = script's MAIL_TO
+    mail_subject: str = "SentinelPi: ALARM {time}"
+    mail_timeout: float = 60.0
+
+    # Telegram alerts through a bot
+    telegram_bot_token: str = field(default="", repr=False)
+    telegram_chat_ids: tuple = field(default=(), repr=False)
+    telegram_api_url: str = "https://api.telegram.org"
+    telegram_timeout: float = 30.0
+
+    # ntfy push notifications (public ntfy.sh or self-hosted)
+    ntfy_url: str = "https://ntfy.sh"
+    ntfy_topic: str = field(default="", repr=False)  # long random name, anyone who knows it can read it
+    ntfy_token: str = field(default="", repr=False)  # access token for protected topics / own server
+    ntfy_priority: int = 5  # 1-5, 5 = urgent (long vibration, pop-over)
+    ntfy_image: bool = False  # text only; the snapshot goes by e-mail, not to a public server
+    ntfy_timeout: float = 30.0
 
     @classmethod
     def from_env(cls):
@@ -104,6 +151,12 @@ class Config:
             upload_url=_env("UPLOAD_URL", cls.upload_url),
             upload_secret=_env("UPLOAD_SECRET", cls.upload_secret),
             upload_timeout=_env("UPLOAD_TIMEOUT", cls.upload_timeout, float),
+            notify_channels=_env("NOTIFY_CHANNELS", cls.notify_channels, _names),
+            alert_text=_env("ALERT_TEXT", cls.alert_text),
+            alert_image=_env("ALERT_IMAGE", cls.alert_image, _bool),
+            alert_cooldown=_env("ALERT_COOLDOWN", cls.alert_cooldown, float),
+            alert_max_per_day=_env("ALERT_MAX_PER_DAY", cls.alert_max_per_day, int),
+            alert_retry_for=_env("ALERT_RETRY_FOR", cls.alert_retry_for, float),
             sms_numbers=_env("SMS_NUMBERS", cls.sms_numbers, _phone_numbers),
             sms_router_url=_env("SMS_ROUTER_URL", cls.sms_router_url),
             sms_user=_env("SMS_USER", cls.sms_user),
@@ -111,8 +164,17 @@ class Config:
             sms_modem=_env("SMS_MODEM", cls.sms_modem),
             sms_tls_verify=_env("SMS_TLS_VERIFY", cls.sms_tls_verify, _bool),
             sms_tls_fingerprint=_env("SMS_TLS_FINGERPRINT", cls.sms_tls_fingerprint),
-            sms_text=_env("SMS_TEXT", cls.sms_text),
-            sms_cooldown=_env("SMS_COOLDOWN", cls.sms_cooldown, float),
-            sms_max_per_day=_env("SMS_MAX_PER_DAY", cls.sms_max_per_day, int),
             sms_timeout=_env("SMS_TIMEOUT", cls.sms_timeout, float),
+            mail_subject=_env("MAIL_SUBJECT", cls.mail_subject),
+            mail_timeout=_env("MAIL_TIMEOUT", cls.mail_timeout, float),
+            telegram_bot_token=_env("TELEGRAM_BOT_TOKEN", cls.telegram_bot_token).strip(),
+            telegram_chat_ids=_env("TELEGRAM_CHAT_IDS", cls.telegram_chat_ids, _chat_ids),
+            telegram_api_url=_env("TELEGRAM_API_URL", cls.telegram_api_url),
+            telegram_timeout=_env("TELEGRAM_TIMEOUT", cls.telegram_timeout, float),
+            ntfy_url=_env("NTFY_URL", cls.ntfy_url),
+            ntfy_topic=_env("NTFY_TOPIC", cls.ntfy_topic).strip(),
+            ntfy_token=_env("NTFY_TOKEN", cls.ntfy_token).strip(),
+            ntfy_priority=_env("NTFY_PRIORITY", cls.ntfy_priority, int),
+            ntfy_image=_env("NTFY_IMAGE", cls.ntfy_image, _bool),
+            ntfy_timeout=_env("NTFY_TIMEOUT", cls.ntfy_timeout, float),
         )

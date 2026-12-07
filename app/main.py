@@ -13,7 +13,7 @@ from .config import Config
 from .detector import create_detector
 from .notifier import create_notifier
 from .outputs import MjpegServer
-from .recorder import Recorder
+from .recorder import Recorder, snapshot_jpeg
 from .uploader import Uploader
 
 log = logging.getLogger("sentinelpi")
@@ -29,6 +29,14 @@ class RateMeter:
         if elapsed >= 1.0:
             self.value = self.count / elapsed
             self.count, self.start = 0, time.monotonic()
+
+
+def _snapshot(frame_bgr, boxes):
+    try:
+        return snapshot_jpeg(frame_bgr, boxes, time.time(), width=1280)
+    except Exception:  # an alert without a picture is still an alert
+        log.exception("Alert snapshot failed")
+        return None
 
 
 def main():
@@ -75,11 +83,11 @@ def main():
             # min(camera fps, inference fps).
             seq, frame_rgb = camera.read(seq)
             result = detector.predict(frame_rgb)
-            if alarm.update(result.person_score) == INTRUSION:
-                notifier.intrusion()
             meter.tick()
 
             frame_bgr = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR)
+            if alarm.update(result.person_score) == INTRUSION:
+                notifier.intrusion(image=_snapshot(frame_bgr, result.boxes) if cfg.alert_image else None)
             if recorder:
                 # Clean frame (only boxes + timestamp), before the preview overlay is drawn on it.
                 detected = result.person_score >= cfg.threshold

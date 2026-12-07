@@ -1,21 +1,25 @@
 /**
- * SentinelPi write-only upload endpoint (Google Apps Script web app).
+ * SentinelPi endpoint (Google Apps Script web app): write-only Drive upload and e-mail alerts.
  *
  * Restrictions:
- *  - The script itself is limited to the `drive.file` scope (tools/appsscript.json): it can only
- *    access files and folders it created, never the rest of the Drive.
+ *  - The script is limited to the `drive.file` and `script.send_mail` scopes
+ *    (tools/appsscript.json): it can only access files and folders it created, never the rest of
+ *    the Drive, and it can send e-mail but not read the mailbox.
  *  - Every request is signed by the device with HMAC-SHA256 using SECRET; the secret itself is
  *    never sent. Requests with a bad signature, older than MAX_CLOCK_SKEW_S or replayed (same
- *    nonce) are rejected before the Drive is touched.
- *  - doPost can only create a new file in one folder: no listing, reading, overwriting or deleting.
- *  - Daily limit of files and bytes, so a stolen secret cannot flood the Drive.
+ *    nonce) are rejected before the Drive or the mail is touched.
+ *  - Upload can only create a new file in one folder: no listing, reading, overwriting or deleting.
+ *  - E-mail goes only to the addresses in the MAIL_TO script property; the request cannot choose
+ *    the recipients, so a stolen secret cannot be used to send mail to anyone else.
+ *  - Daily limits of files, bytes and e-mails, so a stolen secret cannot flood the Drive or the inbox.
  *
  * Setup (see README):
  *   1. script.google.com -> New project. Project Settings -> "Show appsscript.json manifest file
  *      in editor", replace it with tools/appsscript.json, paste this file into Code.gs.
- *   2. Run `setup` once and grant access ("only the specific Google Drive files you use with
- *      this app"). It creates the "SentinelPi" folder and a SECRET (Project Settings -> Script properties).
- *   3. Deploy -> New deployment -> Web app: Execute as "Me", Who has access "Anyone".
+ *   2. Project Settings -> Script properties -> add MAIL_TO (comma-separated addresses) for e-mail alerts.
+ *   3. Run `setup` once and grant access ("only the specific Google Drive files you use with this
+ *      app" and "send email as you"). It creates the "SentinelPi" folder and a SECRET.
+ *   4. Deploy -> New deployment -> Web app: Execute as "Me", Who has access "Anyone".
  *      Copy the /exec URL into secrets/upload.env on the device.
  *   After editing the script: Deploy -> Manage deployments -> Edit -> Version "New version".
  *   To revoke a leaked secret: delete the SECRET property and run `setup` again.
@@ -25,10 +29,15 @@ const FOLDER_NAME = 'SentinelPi';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const HEX_RE = /^[0-9a-f]+$/;
+const EMAIL_RE = /^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/;
 const MAX_BYTES = 35 * 1024 * 1024;
 const MAX_CLOCK_SKEW_S = 300;
 const MAX_FILES_PER_DAY = 500;
 const MAX_BYTES_PER_DAY = 1024 * 1024 * 1024;
+const MAX_MAILS_PER_DAY = 50;
+const MAX_SUBJECT = 200;
+const MAX_TEXT = 5000;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 function setup() {
   const props = PropertiesService.getScriptProperties();
@@ -42,50 +51,47 @@ function setup() {
   // The secret is deliberately not logged: execution logs are stored by Google.
   console.log('Folder: https://drive.google.com/drive/folders/' + props.getProperty('FOLDER_ID'));
   console.log('SECRET set - copy it from Project Settings -> Script properties into UPLOAD_SECRET');
+  const to = recipients();
+  console.log(to.length
+    ? 'E-mail alerts to ' + to.length + ' address(es), quota left today: ' + MailApp.getRemainingDailyQuota()
+    : 'E-mail alerts off: add the MAIL_TO script property (comma-separated addresses)');
 }
 
 function doPost(e) {
-  const props = PropertiesService.getScriptProperties();
-  const secret = props.getProperty('SECRET');
-  const folderId = props.getProperty('FOLDER_ID');
   let req;
   try {
     req = JSON.parse(e.postData.contents);
   } catch (err) {
     return reply({ ok: false, error: 'bad request' });
   }
+  if (!req || typeof req !== 'object') return reply({ ok: false, error: 'bad request' });
+  return reply(req.action === 'mail' ? handleMail(req) : handleUpload(req));
+}
 
+function handleUpload(req) {
   // 1. Authentication - cheap checks first, nothing on the Drive is touched before they pass.
   const name = String(req.name || '');
   const type = String(req.mimeType || '');
   const digest = String(req.sha256 || '');
-  const nonce = String(req.nonce || '');
-  const ts = Number(req.ts);
-  if (!secret || !HEX_RE.test(String(req.sig || '')) || !HEX_RE.test(digest) || !HEX_RE.test(nonce)) {
-    return reply({ ok: false, error: 'unauthorized' });
-  }
-  const expected = hex(Utilities.computeHmacSha256Signature([ts, nonce, name, type, digest].join('\n'), secret));
-  if (!safeEqual(expected, String(req.sig))) return reply({ ok: false, error: 'unauthorized' });
-  if (!isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > MAX_CLOCK_SKEW_S) {
-    return reply({ ok: false, error: 'stale request' });
-  }
+  if (!HEX_RE.test(digest)) return { ok: false, error: 'unauthorized' };
+  const denied = authenticate(req, [name, type, digest]);
+  if (denied) return { ok: false, error: denied };
 
   // 2. Validation of the (now authenticated) request.
   // The regex also guarantees the name is safe inside the Drive query below.
-  if (!NAME_RE.test(name)) return reply({ ok: false, error: 'bad name' });
+  if (!NAME_RE.test(name)) return { ok: false, error: 'bad name' };
   const bytes = Utilities.base64Decode(String(req.data || ''));
-  if (bytes.length > MAX_BYTES) return reply({ ok: false, error: 'too large' });
+  if (bytes.length > MAX_BYTES) return { ok: false, error: 'too large' };
   if (hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes)) !== digest) {
-    return reply({ ok: false, error: 'checksum mismatch' });
+    return { ok: false, error: 'checksum mismatch' };
   }
 
+  const folderId = PropertiesService.getScriptProperties().getProperty('FOLDER_ID');
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    // 3. Replay protection: a nonce is accepted once (kept longer than the clock window).
-    const cache = CacheService.getScriptCache();
-    if (cache.get('nonce:' + nonce)) return reply({ ok: false, error: 'replay' });
-    cache.put('nonce:' + nonce, '1', 2 * MAX_CLOCK_SKEW_S + 60);
+    // 3. Replay protection.
+    if (!useNonce(String(req.nonce))) return { ok: false, error: 'replay' };
 
     // 4. A retry after a lost response must not create a copy.
     const existing = Drive.Files.list({
@@ -93,28 +99,103 @@ function doPost(e) {
       fields: 'files(id)',
       pageSize: 1,
     });
-    if (existing.files && existing.files.length) return reply({ ok: true, duplicate: true });
+    if (existing.files && existing.files.length) return { ok: true, duplicate: true };
 
     // 5. Daily limit.
-    const day = 'usage:' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
-    const usage = JSON.parse(props.getProperty(day) || '{"files":0,"bytes":0}');
-    if (usage.files + 1 > MAX_FILES_PER_DAY || usage.bytes + bytes.length > MAX_BYTES_PER_DAY) {
-      return reply({ ok: false, error: 'daily limit' });
+    if (!takeQuota('files', bytes.length, MAX_FILES_PER_DAY, MAX_BYTES_PER_DAY)) {
+      return { ok: false, error: 'daily limit' };
     }
-
     const mime = type || 'application/octet-stream';
     Drive.Files.create({ name: name, parents: [folderId], mimeType: mime }, Utilities.newBlob(bytes, mime, name));
-
-    usage.files += 1;
-    usage.bytes += bytes.length;
-    props.getKeys()
-      .filter((k) => k.startsWith('usage:') && k !== day)
-      .forEach((k) => props.deleteProperty(k));
-    props.setProperty(day, JSON.stringify(usage));
   } finally {
     lock.releaseLock();
   }
-  return reply({ ok: true });
+  return { ok: true };
+}
+
+function handleMail(req) {
+  // 1. Authentication. The "action:mail" part (":" is not allowed in file names) keeps upload and
+  //    mail signatures apart.
+  const subject = String(req.subject || '');
+  const text = String(req.text || '');
+  const imageDigest = String(req.imageSha256 || '');
+  if (imageDigest && !HEX_RE.test(imageDigest)) return { ok: false, error: 'unauthorized' };
+  const denied = authenticate(req, ['action:mail', sha256Text(subject), sha256Text(text), imageDigest]);
+  if (denied) return { ok: false, error: denied };
+
+  // 2. Validation.
+  if (!subject || subject.length > MAX_SUBJECT || text.length > MAX_TEXT) return { ok: false, error: 'bad request' };
+  const attachments = [];
+  if (imageDigest) {
+    const bytes = Utilities.base64Decode(String(req.image || ''));
+    if (bytes.length > MAX_IMAGE_BYTES) return { ok: false, error: 'too large' };
+    if (hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes)) !== imageDigest) {
+      return { ok: false, error: 'checksum mismatch' };
+    }
+    attachments.push(Utilities.newBlob(bytes, 'image/jpeg', 'alarm.jpg'));
+  }
+  const to = recipients();
+  if (!to.length) return { ok: false, error: 'mail not configured' };
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    if (!useNonce(String(req.nonce))) return { ok: false, error: 'replay' };
+    if (MailApp.getRemainingDailyQuota() < to.length) return { ok: false, error: 'mail quota' };
+    if (!takeQuota('mail', 0, MAX_MAILS_PER_DAY, Infinity)) return { ok: false, error: 'daily limit' };
+    const folderId = PropertiesService.getScriptProperties().getProperty('FOLDER_ID');
+    const body = text + (folderId ? '\n\nNagrania: https://drive.google.com/drive/folders/' + folderId : '');
+    MailApp.sendEmail({ to: to.join(','), subject: subject, body: body, name: 'SentinelPi', attachments: attachments });
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true };
+}
+
+/** Returns '' when the signature and the timestamp are valid, otherwise the error. */
+function authenticate(req, parts) {
+  const secret = PropertiesService.getScriptProperties().getProperty('SECRET');
+  const sig = String(req.sig || '');
+  const nonce = String(req.nonce || '');
+  const ts = Number(req.ts);
+  if (!secret || !HEX_RE.test(sig) || !HEX_RE.test(nonce)) return 'unauthorized';
+  const expected = hex(Utilities.computeHmacSha256Signature([ts, nonce].concat(parts).join('\n'), secret));
+  if (!safeEqual(expected, sig)) return 'unauthorized';
+  if (!isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > MAX_CLOCK_SKEW_S) return 'stale request';
+  return '';
+}
+
+/** A nonce is accepted once (kept longer than the clock window). Call under the script lock. */
+function useNonce(nonce) {
+  const cache = CacheService.getScriptCache();
+  if (cache.get('nonce:' + nonce)) return false;
+  cache.put('nonce:' + nonce, '1', 2 * MAX_CLOCK_SKEW_S + 60);
+  return true;
+}
+
+/** Counts one item of `kind` for today; false when the daily limit would be exceeded. Call under the lock. */
+function takeQuota(kind, bytes, maxCount, maxBytes) {
+  const props = PropertiesService.getScriptProperties();
+  const day = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  const key = 'usage:' + kind + ':' + day;
+  const usage = JSON.parse(props.getProperty(key) || '{"count":0,"bytes":0}');
+  if (usage.count + 1 > maxCount || usage.bytes + bytes > maxBytes) return false;
+  usage.count += 1;
+  usage.bytes += bytes;
+  props.getKeys()
+    .filter((k) => k.startsWith('usage:') && !k.endsWith(':' + day))
+    .forEach((k) => props.deleteProperty(k));
+  props.setProperty(key, JSON.stringify(usage));
+  return true;
+}
+
+function recipients() {
+  const raw = PropertiesService.getScriptProperties().getProperty('MAIL_TO') || '';
+  return raw.split(/[,;\s]+/).filter((a) => EMAIL_RE.test(a));
+}
+
+function sha256Text(text) {
+  return hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8));
 }
 
 function hex(bytes) {

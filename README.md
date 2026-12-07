@@ -1,5 +1,5 @@
 # SentinelPi
-AI-powered intrusion detection system based on Raspberry Pi 5 and Google Coral Edge TPU. Features real-time person detection, SMS alerts via GSM router, and automatic video evidence upload to cloud storage over Wi-Fi.
+AI-powered intrusion detection system based on Raspberry Pi 5 and Google Coral Edge TPU. Features real-time person detection, alerts by SMS (GSM router), e-mail, Telegram and ntfy push, and automatic video evidence upload to cloud storage over Wi-Fi.
 
 ## Stack
 - `debian:bookworm-slim`, Python 3.11
@@ -45,12 +45,20 @@ Connect the Coral directly to a USB 3 port (no hub) and use the official 5 A PSU
 | `MAX_CLIP` | `30` | longer intrusions are split into parts of this length (seconds) |
 | `KEEP_UPLOADED_MB` | `1000` | local copies of already uploaded files kept up to this size |
 | `UPLOAD_URL` / `UPLOAD_SECRET` | empty | Apps Script web app, set in `secrets/upload.env` |
+| `NOTIFY_CHANNELS` | `sms,mail,telegram,ntfy` | alert channels; a channel that is not configured is skipped with a warning, `none` = no alerts |
+| `ALERT_TEXT` | `SentinelPi: ALARM - wykryto osobę {time}` | alert text, `{time}` = alarm time (SMS transliterates Polish letters to GSM-7) |
+| `ALERT_IMAGE` | `1` | attach the snapshot (boxes + time) to e-mail and Telegram |
+| `ALERT_COOLDOWN` / `ALERT_MAX_PER_DAY` | `600` / `10` | seconds between alerts / alerts per day, shared by all channels |
+| `ALERT_RETRY_FOR` | `1800` | a failed delivery is retried for this many seconds |
 | `SMS_NUMBERS` | empty | comma-separated phone numbers for SMS alerts, e.g. `+48600100200,+48600300400` |
 | `SMS_ROUTER_URL` / `SMS_USER` / `SMS_PASSWORD` | empty | Teltonika router and its user, set in `secrets/sms.env` |
 | `SMS_TLS_FINGERPRINT` | empty | SHA-256 of the router certificate (pinning); `SMS_TLS_VERIFY=0` skips verification |
 | `SMS_MODEM` | empty | modem id (e.g. `2-1`), empty = the router's primary modem |
-| `SMS_TEXT` | `SentinelPi: ALARM - wykryto osobe {time}` | message, `{time}` = alarm time; Polish letters are transliterated (GSM-7) |
-| `SMS_COOLDOWN` / `SMS_MAX_PER_DAY` | `600` / `10` | seconds between alerts / alerts per day (one alert = one SMS per number) |
+| `MAIL_SUBJECT` | `SentinelPi: ALARM {time}` | e-mail subject (recipients: `MAIL_TO` property of the Apps Script) |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_IDS` | empty | bot token and comma-separated chat ids, set in `secrets/telegram.env` |
+| `NTFY_TOPIC` / `NTFY_TOKEN` | empty | ntfy topic (long, random) and optional access token, set in `secrets/ntfy.env` |
+| `NTFY_URL` / `NTFY_PRIORITY` | `https://ntfy.sh` / `5` | ntfy server, notification priority 1–5 (5 = urgent) |
+| `NTFY_IMAGE` | `0` | `1` = attach the snapshot to ntfy too (by default it goes only by e-mail) |
 
 ## Intrusion clips and Google Drive upload
 When `INTRUSION` is raised and a person is detected, the app saves to `recordings/`:
@@ -78,27 +86,95 @@ If the URL or secret leaks: delete the `SECRET` script property and run `setup` 
 
 1. https://script.google.com → *New project*. *Project Settings* → enable *Show "appsscript.json" manifest
    file in editor*, replace its content with `tools/appsscript.json` and paste `tools/drive_upload.gs` into `Code.gs`.
-2. Select `setup` and run it once. The consent screen must ask only for *"See, edit, create and delete only
-   the specific Google Drive files you use with this app"* (Google shows "app not verified" – it is your own
-   script: *Advanced → Go to …*). `setup` creates the `SentinelPi` folder and a secret; copy the secret from
-   *Project Settings → Script properties → SECRET* (it is not printed, execution logs are stored).
-3. *Deploy → New deployment → Web app*: execute as **Me**, access **Anyone**. Copy the `/exec` URL.
-4. `cp secrets/upload.env.example secrets/upload.env` and fill in `UPLOAD_URL` and `UPLOAD_SECRET`.
-5. Test: `docker compose run --rm person-detector python3 -m app.uploader test` – a
+2. For e-mail alerts: *Project Settings → Script properties* → add `MAIL_TO` with the recipient addresses
+   (comma-separated).
+3. Select `setup` and run it once. The consent screen must ask only for *"See, edit, create and delete only
+   the specific Google Drive files you use with this app"* and *"Send email as you"* (Google shows "app not
+   verified" – it is your own script: *Advanced → Go to …*). `setup` creates the `SentinelPi` folder and a
+   secret; copy the secret from *Project Settings → Script properties → SECRET* (it is not printed, execution
+   logs are stored).
+4. *Deploy → New deployment → Web app*: execute as **Me**, access **Anyone**. Copy the `/exec` URL.
+5. `cp secrets/upload.env.example secrets/upload.env` and fill in `UPLOAD_URL` and `UPLOAD_SECRET`.
+6. Test: `docker compose run --rm person-detector python3 -m app.uploader test` – a
    `connection-test_*.txt` file appears in the Drive folder.
 
 After changing the script: *Deploy → Manage deployments → Edit → Version: New version* (the URL stays the same).
+When `appsscript.json` gets a new scope, run `setup` once more in the editor to grant it before deploying.
 
-## SMS alerts (Teltonika RUTX50)
-When the alarm switches to `INTRUSION`, every number in `SMS_NUMBERS` gets one SMS, sent by the
+## Alerts
+When the alarm switches to `INTRUSION`, one alert goes through every channel in `NOTIFY_CHANNELS`
+(default `sms,mail,telegram,ntfy`). A channel that is not configured, unknown or fails to set up (e.g. a
+malformed URL or token) is skipped with a warning at start-up; detection, recording and the other
+channels keep working. Each channel sends from its own background thread: a failed delivery is retried
+with backoff for `ALERT_RETRY_FOR` seconds, permanent errors (wrong password, unknown chat, missing
+recipients) are logged and not retried, and a slow channel never delays the others. A new alert is sent
+at most every `ALERT_COOLDOWN` seconds and at most `ALERT_MAX_PER_DAY` times a day (kept in memory,
+reset when the container restarts). E-mail and Telegram get the snapshot of the alarm frame; ntfy only
+the text (see below).
+
+Test every configured channel, or only the named ones (a grey test picture is attached):
+```bash
+docker compose run --rm person-detector python3 -m app.notifier test
+docker compose run --rm person-detector python3 -m app.notifier test ntfy mail
+```
+
+### ntfy (push notifications)
+Free app without an account or phone number: [ntfy](https://ntfy.sh) – Google Play *"ntfy - PUT/POST to
+your phone"* (Philipp C. Heckel), F-Droid, App Store. The device publishes to a topic, every phone
+subscribed to it gets an urgent notification. Only the short text is sent there; the snapshot and the
+link to the recordings come by e-mail.
+
+On the public `ntfy.sh` server a topic is not protected: anyone who knows its name can read the messages
+the server still keeps (hours, not the whole history) and post to it. That is why no picture goes there
+by default (`NTFY_IMAGE=1` changes it). Use a long random name and keep it only in `secrets/ntfy.env`;
+if it leaks, generate a new one and subscribe again. For full protection reserve the topic with an
+access token or run your own server (`NTFY_URL`, `NTFY_TOKEN`).
+
+1. `cp secrets/ntfy.env.example secrets/ntfy.env && chmod 600 secrets/ntfy.env`
+2. `docker compose run --rm person-detector python3 -m app.notifier ntfy-topic` and put the printed
+   `NTFY_TOPIC=...` into `secrets/ntfy.env`.
+3. In the app: **+** (*Subscribe to topic*), enter the same topic, server `ntfy.sh` (or your own).
+   On Android allow notifications and turn off battery optimisation for ntfy when asked, so alerts
+   arrive immediately also when the phone sleeps.
+4. `docker compose run --rm person-detector python3 -m app.notifier test ntfy`
+
+With `NTFY_IMAGE=1`, if the server refuses the snapshot (attachments off, too large), the text alone is sent.
+
+### E-mail
+Sent by the same Apps Script as the Drive upload (`UPLOAD_URL` / `UPLOAD_SECRET`), from your Google
+account with `MailApp`, to the addresses in the script property `MAIL_TO`, with a link to the Drive
+folder. The device holds no mail password: the request is signed like an upload, and the recipients are
+not part of it, so a stolen secret cannot send mail to anyone else. Limit: 50 e-mails a day
+(`MAX_MAILS_PER_DAY` in the script; a free Google account allows 100 recipients a day).
+Setup: steps 1–4 above (`MAIL_TO`, `setup`, new deployment version).
+
+| Error | Cause |
+|---|---|
+| `unauthorized` | the deployment still runs the old script version (*Manage deployments → New version*) or a wrong secret |
+| `mail not configured` | the `MAIL_TO` script property is missing or has no valid address |
+| `daily limit` / `mail quota` | the script or the Google daily limit is used up |
+
+### Telegram
+1. In Telegram open **@BotFather** → `/newbot`, pick a name; it returns the bot token.
+2. Every recipient opens the new bot and presses **Start** (a bot cannot write first). For a group, add the
+   bot to the group and send any message there.
+3. `cp secrets/telegram.env.example secrets/telegram.env && chmod 600 secrets/telegram.env`, set
+   `TELEGRAM_BOT_TOKEN`, then list the chat ids:
+   `docker compose run --rm person-detector python3 -m app.notifier telegram-chats`
+   and put the wanted ones into `TELEGRAM_CHAT_IDS` (comma-separated, groups are negative).
+4. `docker compose run --rm person-detector python3 -m app.notifier test telegram`
+
+The token only lets someone post as this bot; it is never logged. Revoke it in @BotFather (`/revoke`) if it leaks.
+`HTTP 403 - Forbidden: bot was blocked by the user` / `chat not found`: the recipient has not pressed Start.
+
+### SMS (Teltonika RUTX50)
+Every number in `SMS_NUMBERS` gets one SMS per alert, sent by the
 router's modem through the RutOS 7.x REST API. Both API layouts are supported: newer firmware
 (`/api/messages/actions/send`) and older 7.x (`/api/mobile_utilities/sms_messages/send/actions/send`,
-token in `ubus_rpc_session`); the client detects which one the router has. Sending runs in a background
-thread and is retried for up to 30 min when the router or the network is busy. A new alert is sent at
-most every `SMS_COOLDOWN` seconds and at most `SMS_MAX_PER_DAY` times a day, so a flickering detector
-cannot run up the SIM bill. The limits are kept in memory and reset when the container restarts.
+token in `ubus_rpc_session`); the client detects which one the router has. The cooldown and daily limit
+above keep a flickering detector from running up the SIM bill.
 
-### Router
+#### Router
 1. **SIM:** it must support outgoing SMS, including international SMS when the numbers are in another
    country (data-only, IoT/M2M and travel SIMs often do not). The router has one modem, so data and SMS
    use the same SIM. Check first in *Services → Mobile Utilities → Messages → Send*, or over SSH
@@ -119,15 +195,15 @@ cannot run up the SIM bill. The limits are kept in memory and reset when the con
    SentinelPi without two-factor login, so its password can be changed or revoked without touching
    `admin`. If sending returns `HTTP 403`, move it to the `admin` group.
 
-### Device
+#### Device
 1. `cp secrets/sms.env.example secrets/sms.env && chmod 600 secrets/sms.env`, fill in the numbers,
    `SMS_ROUTER_URL=https://192.168.1.1`, user and password.
 2. Pin the router certificate:
    `docker compose run --rm person-detector python3 -m app.notifier fingerprint` (on the router's LAN),
    copy the printed `SMS_TLS_FINGERPRINT=...` into `secrets/sms.env`. Run it again after the router
    certificate changes.
-3. Test: `docker compose run --rm person-detector python3 -m app.notifier test` sends a test SMS to every
-   number. What the errors mean:
+3. Test: `docker compose run --rm person-detector python3 -m app.notifier test sms` sends a test SMS to
+   every number. What the errors mean:
 
    | Error | Cause |
    |---|---|
@@ -149,8 +225,9 @@ uv run ruff check app tools tests && uv run ruff format app tools tests
 ```
 The tests need neither a Coral nor a camera: the Edge TPU interpreter, the camera and the Apps Script
 endpoint are replaced by fakes (`tests/test_uploader.py` runs a local HTTP server that applies the same
-signature, timestamp and replay checks as `tools/drive_upload.gs`, `tests/test_notifier.py` a fake
-RutOS API with a self-signed certificate). The ffmpeg test of `ClipWriter` is
+signature, timestamp and replay checks as `tools/drive_upload.gs`, also for e-mail, `tests/test_sms.py` a
+fake RutOS API with a self-signed certificate, `tests/test_telegram.py` a fake Bot API, `tests/test_ntfy.py`
+a fake ntfy server). The ffmpeg test of `ClipWriter` is
 skipped when `ffmpeg` is not installed; everything runs inside the container with:
 `docker run --rm -v $PWD:/src:ro sentinelpi:dev sh -c "cp -r /src /w && cd /w && pip install -q --break-system-packages pytest && python3 -m pytest -p no:cacheprovider"`
 Using the Coral directly on the host also needs the system library `libedgetpu1-std`
@@ -160,7 +237,8 @@ Using the Coral directly on the host also needs the system library `libedgetpu1-
 `app/main.py` (loop) · `camera.py` (threaded capture, latest frame only) · `detector.py`
 (Edge TPU models, common `predict() -> person_score`) · `alarm.py` (hysteresis state machine) ·
 `overlay.py` · `outputs.py` (MJPEG server) · `recorder.py` (pre/post-roll clips, ffmpeg) ·
-`uploader.py` (outbox → Apps Script) · `notifier.py` (SMS via Teltonika) · `config.py`; `tools/drive_upload.gs` (Drive endpoint)
+`uploader.py` (outbox → Apps Script) · `notifier.py` (alert dispatch, CLI) · `alerts/` (`sms.py` Teltonika,
+`mail.py` via Apps Script, `telegram.py` bot, `ntfy.py` push) · `config.py`; `tools/drive_upload.gs` (Drive and e-mail endpoint)
 
 ## Model evaluation
 `tools/build_eval_set.py` builds a person / not_person test set from COCO val2017

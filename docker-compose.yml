@@ -22,11 +22,16 @@ services:
       - ./recordings:/app/recordings
       - /etc/localtime:/etc/localtime:ro  # local time in clip names and timestamps
 
-    # Google Drive upload and SMS credentials (see README), not committed
+    # Drive upload / e-mail, SMS, Telegram and ntfy credentials (see README), not committed.
+    # A missing file only disables its alert channel.
     env_file:
       - path: ./secrets/upload.env
         required: false
       - path: ./secrets/sms.env
+        required: false
+      - path: ./secrets/telegram.env
+        required: false
+      - path: ./secrets/ntfy.env
         required: false
 
     ports:
@@ -49,3 +54,4 @@ services:
       PRE_ROLL: "5"
       POST_ROLL: "10"
       MAX_CLIP: "30"
+      NOTIFY_CHANNELS: "sms,mail,telegram,ntfy"

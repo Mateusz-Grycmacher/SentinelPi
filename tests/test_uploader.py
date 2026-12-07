@@ -21,6 +21,8 @@ class FakeAppsScript:
 
     def __init__(self):
         self.files, self.requests, self.nonces = {}, [], set()
+        self.mails = []  # (subject, text, image bytes or None)
+        self.mail_to = ["owner@example.com"]  # MAIL_TO script property
         self.fail_next = []  # errors returned (instead of the checks) for the next requests
         self.raw_reply = None
         self._replies, self._lock = {}, threading.Lock()
@@ -56,6 +58,8 @@ class FakeAppsScript:
             return self.raw_reply
         if self.fail_next:
             return {"ok": False, "error": self.fail_next.pop(0)}
+        if req.get("action") == "mail":
+            return self.handle_mail(req)
         msg = "\n".join([str(req["ts"]), req["nonce"], req["name"], req["mimeType"], req["sha256"]])
         expected = hmac.new(SECRET.encode(), msg.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, req["sig"]):
@@ -71,6 +75,29 @@ class FakeAppsScript:
         if req["name"] in self.files:
             return {"ok": True, "duplicate": True}
         self.files[req["name"]] = data
+        return {"ok": True}
+
+    def handle_mail(self, req):
+        def sha(text):
+            return hashlib.sha256(text.encode()).hexdigest()
+
+        parts = [str(req["ts"]), req["nonce"], "action:mail", sha(req["subject"]), sha(req["text"]), req["imageSha256"]]
+        expected = hmac.new(SECRET.encode(), "\n".join(parts).encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, req["sig"]):
+            return {"ok": False, "error": "unauthorized"}
+        if abs(time.time() - req["ts"]) > 300:
+            return {"ok": False, "error": "stale request"}
+        image = None
+        if req["imageSha256"]:
+            image = base64.b64decode(req["image"])
+            if hashlib.sha256(image).hexdigest() != req["imageSha256"]:
+                return {"ok": False, "error": "checksum mismatch"}
+        if not self.mail_to:
+            return {"ok": False, "error": "mail not configured"}
+        if req["nonce"] in self.nonces:
+            return {"ok": False, "error": "replay"}
+        self.nonces.add(req["nonce"])
+        self.mails.append((req["subject"], req["text"], image))
         return {"ok": True}
 
     def close(self):

@@ -41,30 +41,17 @@ class UploadError(Exception):
         self.permanent = permanent
 
 
-def upload_file(url, secret, path, timeout=120):
-    path = Path(path)
-    data = path.read_bytes()
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise UploadError(f"too large ({len(data)} bytes)", permanent=True)
-    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    digest = hashlib.sha256(data).hexdigest()
-    ts = int(time.time())
-    nonce = secrets.token_hex(16)
-    message = "\n".join([str(ts), nonce, path.name, mime, digest]).encode()
-    body = json.dumps(
-        {
-            "name": path.name,
-            "mimeType": mime,
-            "sha256": digest,
-            "ts": ts,
-            "nonce": nonce,
-            "sig": hmac.new(secret.encode(), message, hashlib.sha256).hexdigest(),
-            "data": base64.b64encode(data).decode("ascii"),
-        }
-    ).encode()
+def sign(secret, *parts):
+    """HMAC-SHA256 over the newline-joined parts; tools/drive_upload.gs computes the same."""
+    return hmac.new(secret.encode(), "\n".join(str(p) for p in parts).encode(), hashlib.sha256).hexdigest()
+
+
+def call_script(url, body, timeout, permanent_errors=PERMANENT_ERRORS):
+    """POST a JSON request to the Apps Script web app, return its JSON result or raise UploadError."""
     # Apps Script answers the POST with a 302 to script.googleusercontent.com; urllib follows
     # it with a GET, which returns the JSON result.
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    data = json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read()
@@ -74,12 +61,36 @@ def upload_file(url, secret, path, timeout=120):
         result = json.loads(raw)
     except ValueError as e:
         raise UploadError(f"unexpected response: {raw[:200]!r}") from e
+    if not isinstance(result, dict):
+        raise UploadError(f"unexpected response: {raw[:200]!r}")
     if not result.get("ok"):
         error = str(result.get("error", "unknown error"))
+        permanent = error in permanent_errors
         if error == "stale request":
             error += " - check the device clock (NTP)"
-        raise UploadError(error, permanent=error in PERMANENT_ERRORS)
+        raise UploadError(error, permanent=permanent)
     return result
+
+
+def upload_file(url, secret, path, timeout=120):
+    path = Path(path)
+    data = path.read_bytes()
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise UploadError(f"too large ({len(data)} bytes)", permanent=True)
+    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    digest = hashlib.sha256(data).hexdigest()
+    ts = int(time.time())
+    nonce = secrets.token_hex(16)
+    body = {
+        "name": path.name,
+        "mimeType": mime,
+        "sha256": digest,
+        "ts": ts,
+        "nonce": nonce,
+        "sig": sign(secret, ts, nonce, path.name, mime, digest),
+        "data": base64.b64encode(data).decode("ascii"),
+    }
+    return call_script(url, body, timeout)
 
 
 class Uploader:
