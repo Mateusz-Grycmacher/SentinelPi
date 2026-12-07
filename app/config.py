@@ -70,6 +70,25 @@ class Config:
     clear_frames: int = 10  # consecutive "no person" frames to clear it
     clear_margin: float = 0.1  # hysteresis below threshold
 
+    # Motion detection (structure-based, ignores lighting changes): a second, separate alarm
+    motion: bool = True
+    motion_width: int = 320  # analysis width in pixels
+    motion_threshold: float = 0.5  # local correlation with the background below this = changed
+    motion_texture: float = 5.0  # grey-level contrast a region needs to be compared at all
+    motion_min_area: float = 0.005  # smallest moving region, fraction of the frame (0.5 %)
+    motion_max_area: float = 0.5  # more at once = global lighting change, ignored
+    motion_learn: float = 0.05  # background learning rate per frame
+    motion_frames: int = 3  # consecutive motion frames to raise the motion alarm (a flash is 1-2)
+    motion_clear_frames: int = 10
+    motion_record: bool = True  # motion while armed also records a clip
+    motion_channels: tuple = ("mail", "telegram", "ntfy")  # alert channels for motion (SMS only for a person)
+    motion_alert_text: str = "SentinelPi: wykryto ruch {time}"
+    motion_mail_subject: str = "SentinelPi: ruch {time}"
+    motion_ntfy_title: str = "SentinelPi: ruch"
+    motion_ntfy_priority: int = 4  # high, below the urgent person alarm
+    motion_alert_cooldown: float = 600.0
+    motion_alert_max_per_day: int = 20
+
     stream_port: int = 8080
     jpeg_quality: int = 80
 
@@ -127,6 +146,7 @@ class Config:
     ntfy_topic: str = field(default="", repr=False)  # long random name, anyone who knows it can read it
     ntfy_token: str = field(default="", repr=False)  # access token for protected topics / own server
     ntfy_priority: int = 5  # 1-5, 5 = urgent (long vibration, pop-over)
+    ntfy_title: str = "SentinelPi: ALARM"
     ntfy_image: bool = False  # text only; the snapshot goes by e-mail, not to a public server
     ntfy_timeout: float = 30.0
 
@@ -144,6 +164,23 @@ class Config:
             alarm_frames=_env("ALARM_FRAMES", cls.alarm_frames, int),
             clear_frames=_env("CLEAR_FRAMES", cls.clear_frames, int),
             clear_margin=_env("CLEAR_MARGIN", cls.clear_margin, float),
+            motion=_env("MOTION", cls.motion, _bool),
+            motion_width=_env("MOTION_WIDTH", cls.motion_width, int),
+            motion_threshold=_env("MOTION_THRESHOLD", cls.motion_threshold, float),
+            motion_texture=_env("MOTION_TEXTURE", cls.motion_texture, float),
+            motion_min_area=_env("MOTION_MIN_AREA", cls.motion_min_area, float),
+            motion_max_area=_env("MOTION_MAX_AREA", cls.motion_max_area, float),
+            motion_learn=_env("MOTION_LEARN", cls.motion_learn, float),
+            motion_frames=_env("MOTION_FRAMES", cls.motion_frames, int),
+            motion_clear_frames=_env("MOTION_CLEAR_FRAMES", cls.motion_clear_frames, int),
+            motion_record=_env("MOTION_RECORD", cls.motion_record, _bool),
+            motion_channels=_env("MOTION_CHANNELS", cls.motion_channels, _names),
+            motion_alert_text=_env("MOTION_ALERT_TEXT", cls.motion_alert_text),
+            motion_mail_subject=_env("MOTION_MAIL_SUBJECT", cls.motion_mail_subject),
+            motion_ntfy_title=_env("MOTION_NTFY_TITLE", cls.motion_ntfy_title),
+            motion_ntfy_priority=_env("MOTION_NTFY_PRIORITY", cls.motion_ntfy_priority, int),
+            motion_alert_cooldown=_env("MOTION_ALERT_COOLDOWN", cls.motion_alert_cooldown, float),
+            motion_alert_max_per_day=_env("MOTION_ALERT_MAX_PER_DAY", cls.motion_alert_max_per_day, int),
             stream_port=_env("STREAM_PORT", cls.stream_port, int),
             jpeg_quality=_env("JPEG_QUALITY", cls.jpeg_quality, int),
             panel_pin=_env("PANEL_PIN", cls.panel_pin).strip(),
@@ -187,6 +224,7 @@ class Config:
             ntfy_topic=_env("NTFY_TOPIC", cls.ntfy_topic).strip(),
             ntfy_token=_env("NTFY_TOKEN", cls.ntfy_token).strip(),
             ntfy_priority=_env("NTFY_PRIORITY", cls.ntfy_priority, int),
+            ntfy_title=_env("NTFY_TITLE", cls.ntfy_title),
             ntfy_image=_env("NTFY_IMAGE", cls.ntfy_image, _bool),
             ntfy_timeout=_env("NTFY_TIMEOUT", cls.ntfy_timeout, float),
         )

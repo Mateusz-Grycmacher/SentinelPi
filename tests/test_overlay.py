@@ -48,3 +48,13 @@ def test_arming_state_is_drawn():
     plain = draw(CLEAR)
     marked = draw(CLEAR, arming={"mode": "ARMED", "exit_left": 0, "entry_left": None})
     assert (marked[50:85, 400:640] != plain[50:85, 400:640]).any()
+
+
+def test_motion_regions_and_label():
+    from app.motion import MotionResult
+
+    plain = draw(CLEAR)
+    moved = MotionResult(moving=True, area=0.1, boxes=[(0.7, 0.6, 0.9, 0.9, 0.1)])
+    marked = draw(CLEAR, motion=moved, motion_alarm=True)
+    assert (marked[int(0.6 * 480), int(0.8 * 640)] == overlay.YELLOW).all()  # top edge of the region
+    assert (marked[90:120, 400:640] != plain[90:120, 400:640]).any()  # "MOTION"

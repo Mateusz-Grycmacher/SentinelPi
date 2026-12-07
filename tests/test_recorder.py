@@ -175,3 +175,18 @@ def test_clip_writer_produces_playable_mp4(tmp_path):
     while cap.read()[0]:
         frames += 1
     assert frames == 11
+
+
+def test_pause_ends_the_clip_at_once_and_drops_the_pre_roll(make_recorder, writers, tmp_path):
+    rec = make_recorder(pre_roll=5, post_roll=10, max_clip=60)
+    run(rec, 0, 10, 0.2, detected=lambda t: t >= 5)
+    assert rec.recording and len(writers) == 1
+    rec.pause()  # disarmed: no post-roll
+    assert not rec.recording and writers[0].closed
+    frames_in_first = writers[0].frames
+    run(rec, 10, 20, 0.2, detected=lambda t: False)  # (would be the post-roll)
+    assert writers[0].frames == frames_in_first
+    rec.pause()  # disarmed again: what was buffered is gone
+    run(rec, 20, 21, 0.2, detected=lambda t: True)
+    assert len(writers) == 2
+    assert writers[1].frames == 5  # only the 5 frames after the pause, no pre-roll from before it

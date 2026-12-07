@@ -45,7 +45,7 @@ def new_topic():
 class NtfyChannel(Channel):
     name = "ntfy"
 
-    def __init__(self, url, topic, token="", priority=5, timeout=30, image=False):
+    def __init__(self, url, topic, token="", priority=5, timeout=30, image=False, title="SentinelPi: ALARM"):
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise ValueError(f"Bad NTFY_URL: {url!r}")
@@ -63,6 +63,7 @@ class NtfyChannel(Channel):
         self.priority = min(max(int(priority), 1), 5)
         self.timeout = timeout
         self.image = image
+        self.title = title
 
     def label(self, target):
         return f"ntfy {self.host}"
@@ -72,7 +73,7 @@ class NtfyChannel(Channel):
 
     def send(self, alert, target):
         params = {
-            "title": "SentinelPi: test" if alert.test else "SentinelPi: ALARM",
+            "title": "SentinelPi: test" if alert.test else self.title,
             "message": alert.text,
             "priority": "3" if alert.test else str(self.priority),
             "tags": "white_check_mark" if alert.test else "rotating_light",
@@ -112,4 +113,12 @@ class NtfyChannel(Channel):
     def from_config(cls, cfg):
         if not cfg.ntfy_topic:
             raise NotConfigured("NTFY_TOPIC")
-        return cls(cfg.ntfy_url, cfg.ntfy_topic, cfg.ntfy_token, cfg.ntfy_priority, cfg.ntfy_timeout, cfg.ntfy_image)
+        return cls(
+            cfg.ntfy_url,
+            cfg.ntfy_topic,
+            cfg.ntfy_token,
+            cfg.ntfy_priority,
+            cfg.ntfy_timeout,
+            cfg.ntfy_image,
+            cfg.ntfy_title,
+        )

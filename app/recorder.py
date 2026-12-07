@@ -2,7 +2,7 @@
 
 Frames are sampled at a constant ``fps`` (dropped or duplicated as needed), downscaled,
 stamped with the wall-clock time and kept as JPEG in a ring buffer covering ``pre_roll``
-seconds. When the alarm is on and a person is detected, a clip starts with the buffered
+seconds. When the alarm is on (person, or motion) and it is detected, a clip starts with the buffered
 frames from ``pre_roll`` seconds before the first detection and lasts until ``post_roll``
 seconds after the last one. Long intrusions are split into ``max_clip`` second parts, so
 evidence leaves the device while the intrusion is still going on.
@@ -180,6 +180,17 @@ class Recorder:
             elif t - self._segment_start >= self.max_clip:
                 self._finish_segment()
                 self._open_segment(t)
+
+    def pause(self):
+        """System not armed: end a running clip at once and drop the pre-roll buffer, so nothing
+        from the disarmed time (or the exit delay) is kept or uploaded."""
+        if self.recording:
+            self._finish_segment()
+            self.recording = False
+            log.info("Recording of %s stopped: system not armed (%d parts)", self._event, self._part)
+        self._buffer.clear()
+        self._next_tick = 0.0
+        self._streak_start = None
 
     def _encode(self, frame_bgr, boxes, t):
         return snapshot_jpeg(frame_bgr, boxes, t, self.width)

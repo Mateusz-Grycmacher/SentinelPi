@@ -166,3 +166,9 @@ def test_topic_not_in_repr(monkeypatch):
     monkeypatch.setenv("NTFY_TOKEN", "tk_secret")
     text = repr(Config.from_env())
     assert TOPIC not in text and "tk_secret" not in text
+
+
+def test_custom_title(ntfy):
+    NtfyChannel(ntfy.url, TOPIC, priority=4, title="SentinelPi: ruch").send(Alert("ruch", 0), None)
+    params = ntfy.messages[0][2]
+    assert (params["title"], params["priority"]) == ("SentinelPi: ruch", "4")

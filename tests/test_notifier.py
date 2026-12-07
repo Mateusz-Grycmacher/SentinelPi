@@ -6,7 +6,7 @@ import pytest
 from app import notifier as notifier_module
 from app.alerts.base import Channel, ChannelError, format_text
 from app.config import Config, _chat_ids, _names
-from app.notifier import Notifier, build_channels, create_notifier
+from app.notifier import Notifier, build_channels, create_motion_notifier, create_notifier
 
 TOKEN = "123456789:" + "A" * 35
 SMS = {"sms_numbers": ("+48600100200",), "sms_router_url": "https://192.168.1.1", "sms_user": "u", "sms_password": "p"}
@@ -251,3 +251,22 @@ def test_cli_without_channels(monkeypatch):
     monkeypatch.setattr(notifier_module, "build_channels", lambda cfg, names: [])
     with pytest.raises(SystemExit, match="No alert channel"):
         notifier_module.main(["test"])
+
+
+def test_motion_notifier_has_its_own_channels_texts_and_limits():
+    cfg = Config(**SMS, **MAIL, **NTFY)
+    n = create_motion_notifier(cfg)
+    assert [c.name for c in n.channels] == ["mail", "ntfy"]  # no SMS for motion by default
+    mail, ntfy = n.channels
+    assert mail.subject == cfg.motion_mail_subject
+    assert (ntfy.title, ntfy.priority) == ("SentinelPi: ruch", 4)
+    assert n.text == "SentinelPi: wykryto ruch {time}"
+    assert (n.cooldown, n.max_per_day, n.name) == (600.0, 20, "motion")
+    person = create_notifier(cfg)
+    assert [c.name for c in person.channels] == ["sms", "mail", "ntfy"]
+    assert (person.channels[2].title, person.channels[2].priority) == ("SentinelPi: ALARM", 5)
+
+
+def test_motion_channels_none(monkeypatch):
+    monkeypatch.setenv("MOTION_CHANNELS", "none")
+    assert not create_motion_notifier(Config.from_env()).enabled

@@ -35,8 +35,8 @@ class Arming:
         self.clock = clock
         self._lock = threading.Lock()
         self._armed, self._armed_at = default_armed, 0.0  # armed long ago: no exit delay
-        self._pending = None  # time when the entry delay ends
-        self._episode = False  # the current intrusion already started an entry delay / alert
+        self._pending = {}  # kind -> time when its entry delay ends
+        self._episode = set()  # kinds whose current alarm already started an entry delay / alert
         self._was_armed = None
         self._load()
 
@@ -45,7 +45,7 @@ class Arming:
         with self._lock:
             if not self._armed:
                 self._armed, self._armed_at = True, self.clock()
-                self._pending, self._episode = None, False
+                self._pending, self._episode = {}, set()
                 self._save()
                 log.warning("System armed by %s, exit delay %.0f s", source, self.exit_delay)
             return self._status(self.clock())
@@ -53,8 +53,8 @@ class Arming:
     def disarm(self, source="panel"):
         with self._lock:
             if self._armed:
-                cancelled = self._pending is not None
-                self._armed, self._pending, self._episode = False, None, False
+                cancelled = bool(self._pending)
+                self._armed, self._pending, self._episode = False, {}, set()
                 self._save()
                 log.warning("System disarmed by %s%s", source, " (pending alert cancelled)" if cancelled else "")
             return self._status(self.clock())
@@ -69,29 +69,29 @@ class Arming:
             return self._mode(self.clock())
 
     # -- main loop ---------------------------------------------------------------------------
-    def update(self, intrusion, now=None):
-        """Feed the alarm state of every frame; returns ENTRY, ALERT or None."""
+    def update(self, intrusion, now=None, kind="person"):
+        """Feed the state of one alarm (``kind``: person, motion) every frame; returns ENTRY, ALERT or None."""
         with self._lock:
             now = self.clock() if now is None else now
-            mode = self._mode(now)
-            if mode != ARMED:
-                self._pending, self._episode = None, False
+            if self._mode(now) != ARMED:
+                self._pending.pop(kind, None)
+                self._episode.discard(kind)
                 return None
             event = None
             if not intrusion:
-                self._episode = False  # the next intrusion is a new one (and may alert again)
-            elif not self._episode:
-                self._episode = True
+                self._episode.discard(kind)  # the next intrusion is a new one (and may alert again)
+            elif kind not in self._episode:
+                self._episode.add(kind)
                 if self.entry_delay <= 0:
                     return ALERT
-                if self._pending is None:
-                    self._pending = now + self.entry_delay
-                    log.warning("Intrusion while armed: alert in %.0f s unless disarmed", self.entry_delay)
+                if kind not in self._pending:
+                    self._pending[kind] = now + self.entry_delay
+                    log.warning("%s while armed: alert in %.0f s unless disarmed", kind.capitalize(), self.entry_delay)
                     event = ENTRY
             # The alert goes out even if the intruder left the view during the entry delay.
-            if self._pending is not None and now >= self._pending:
-                self._pending = None
-                log.warning("Entry delay over without disarming: alert")
+            if kind in self._pending and now >= self._pending[kind]:
+                del self._pending[kind]
+                log.warning("Entry delay over without disarming: %s alert", kind)
                 return ALERT
             return event
 
@@ -113,8 +113,8 @@ class Arming:
         status = {"mode": mode, "exit_left": 0.0, "entry_left": None}
         if mode == ARMING:
             status["exit_left"] = round(self._armed_at + self.exit_delay - now, 1)
-        if mode == ARMED and self._pending is not None:
-            status["entry_left"] = round(max(0.0, self._pending - now), 1)
+        if mode == ARMED and self._pending:
+            status["entry_left"] = round(max(0.0, min(self._pending.values()) - now), 1)
         return status
 
     def _load(self):

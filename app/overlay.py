@@ -26,10 +26,30 @@ def _arming_label(status):
     return "ARMED", RED
 
 
-def draw(frame, result, alarm, threshold, cam_fps, inf_fps, recording=False, pending=0, arming=None):
+def draw(
+    frame,
+    result,
+    alarm,
+    threshold,
+    cam_fps,
+    inf_fps,
+    recording=False,
+    pending=0,
+    arming=None,
+    motion=None,
+    motion_alarm=False,
+):
     h, w = frame.shape[:2]
     alarm_on = alarm.state == INTRUSION
     color = RED if alarm_on else GREEN
+
+    if motion is not None:
+        for xmin, ymin, xmax, ymax, _area in motion.boxes:
+            cv2.rectangle(frame, (int(xmin * w), int(ymin * h)), (int(xmax * w), int(ymax * h)), YELLOW, 1)
+        if motion_alarm:
+            cv2.putText(frame, "MOTION", (w - 230, 110), FONT, 0.8, YELLOW, 2)
+        elif motion.lighting:
+            cv2.putText(frame, "light change", (w - 230, 110), FONT, 0.6, WHITE, 1)
 
     for xmin, ymin, xmax, ymax, score in result.boxes:
         p1 = (max(0, int(xmin * w)), max(0, int(ymin * h)))

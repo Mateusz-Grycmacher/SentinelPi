@@ -97,3 +97,15 @@ def test_panel_and_arming_settings(monkeypatch):
 def test_exit_delay_default(monkeypatch):
     monkeypatch.delenv("EXIT_DELAY", raising=False)
     assert Config.from_env().exit_delay == 30.0
+
+
+def test_motion_settings(monkeypatch):
+    monkeypatch.setenv("MOTION", "0")
+    monkeypatch.setenv("MOTION_CHANNELS", "ntfy, mail")
+    monkeypatch.setenv("MOTION_FRAMES", "5")
+    monkeypatch.setenv("MOTION_MIN_AREA", "0.01")
+    monkeypatch.setenv("MOTION_NTFY_PRIORITY", "3")
+    cfg = Config.from_env()
+    assert not cfg.motion and cfg.motion_channels == ("ntfy", "mail")
+    assert (cfg.motion_frames, cfg.motion_min_area, cfg.motion_ntfy_priority) == (5, 0.01, 3)
+    assert Config().motion and Config().motion_record

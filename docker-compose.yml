@@ -57,6 +57,8 @@ services:
       PRE_ROLL: "5"
       POST_ROLL: "10"
       MAX_CLIP: "30"
-      NOTIFY_CHANNELS: "sms,mail,telegram,ntfy"
+      NOTIFY_CHANNELS: "sms,mail,telegram,ntfy"   # person alarm
+      MOTION: "1"
+      MOTION_CHANNELS: "mail,telegram,ntfy"       # motion alarm
       EXIT_DELAY: "30"
       ENTRY_DELAY: "0"

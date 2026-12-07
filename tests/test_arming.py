@@ -147,3 +147,29 @@ def test_unwritable_state_dir_keeps_working(tmp_path):
     arming = make(tmp_path)
     assert arming.mode == ARMED  # unreadable state: armed
     assert arming.disarm()["mode"] == DISARMED  # saving fails, the state still changes in memory
+
+
+def test_person_and_motion_alarms_are_independent():
+    clock = Clock()
+    arming = make(exit_delay=0, entry_delay=0, clock=clock)
+    arming.arm()
+    assert arming.update(True, kind="motion") == ALERT
+    assert arming.update(True, kind="motion") is None  # same motion, no second alert
+    assert arming.update(True, kind="person") == ALERT  # the person alarm is separate
+    assert arming.update(False, kind="motion") is None
+    assert arming.update(True, kind="motion") == ALERT  # new motion
+
+
+def test_entry_delay_per_kind_and_status_shows_the_nearest():
+    clock = Clock()
+    arming = make(exit_delay=0, entry_delay=30, clock=clock)
+    arming.arm()
+    assert arming.update(True, kind="motion") == ENTRY
+    clock.t += 10
+    assert arming.update(True, kind="person") == ENTRY
+    assert arming.status()["entry_left"] == 20.0
+    clock.t += 20
+    assert arming.update(True, kind="motion") == ALERT
+    assert arming.update(True, kind="person") is None
+    clock.t += 10
+    assert arming.update(True, kind="person") == ALERT

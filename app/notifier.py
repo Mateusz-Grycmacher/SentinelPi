@@ -18,6 +18,7 @@ CLI:
     python3 -m app.notifier ntfy-topic                      new random ntfy topic name
 """
 
+import dataclasses
 import logging
 import queue
 import sys
@@ -57,7 +58,10 @@ def build_channels(cfg, names=None):
 
 
 class Notifier:
-    def __init__(self, channels, text, cooldown=600.0, max_per_day=10, retry_for=1800.0, clock=time.time):
+    def __init__(
+        self, channels, text, cooldown=600.0, max_per_day=10, retry_for=1800.0, clock=time.time, name="person"
+    ):
+        self.name = name
         self.channels = list(channels)
         self.text = text
         self.cooldown, self.max_per_day, self.retry_for = cooldown, max_per_day, retry_for
@@ -67,7 +71,8 @@ class Notifier:
         self._stop = threading.Event()
         self._queues = {c.name: queue.Queue() for c in self.channels}
         self._threads = [
-            threading.Thread(target=self._run, args=(c,), name="alert-" + c.name, daemon=True) for c in self.channels
+            threading.Thread(target=self._run, args=(c,), name=f"alert-{name}-{c.name}", daemon=True)
+            for c in self.channels
         ]
 
     @property
@@ -78,9 +83,9 @@ class Notifier:
         if self.enabled:
             for t in self._threads:
                 t.start()
-            log.info("Alerts via: %s", ", ".join(c.describe() for c in self.channels))
+            log.info("%s alerts via: %s", self.name.capitalize(), ", ".join(c.describe() for c in self.channels))
         else:
-            log.warning("No alert channel available - intrusions are only recorded")
+            log.warning("No %s alert channel available - only recorded", self.name)
         return self
 
     def stop(self):
@@ -94,13 +99,13 @@ class Notifier:
             return False
         now = self.clock() if when is None else when
         if self._last_alert is not None and now - self._last_alert < self.cooldown:
-            log.info("Alert skipped: cooldown (%.0f s since the last one)", now - self._last_alert)
+            log.info("%s alert skipped: cooldown (%.0f s since the last one)", self.name, now - self._last_alert)
             return False
         day = time.strftime("%Y-%m-%d", time.localtime(now))
         if day != self._day:
             self._day, self._sent_today = day, 0
         if self._sent_today >= self.max_per_day:
-            log.warning("Alert skipped: daily limit of %d alerts reached", self.max_per_day)
+            log.warning("%s alert skipped: daily limit of %d alerts reached", self.name, self.max_per_day)
             return False
         self._last_alert = now
         self._sent_today += 1
@@ -139,12 +144,32 @@ class Notifier:
 
 
 def create_notifier(cfg):
+    """Alerts for a detected person."""
     return Notifier(
         build_channels(cfg),
         cfg.alert_text,
         cooldown=cfg.alert_cooldown,
         max_per_day=cfg.alert_max_per_day,
         retry_for=cfg.alert_retry_for,
+    )
+
+
+def create_motion_notifier(cfg):
+    """Alerts for motion: own channels, texts, ntfy priority, cooldown and daily limit."""
+    motion_cfg = dataclasses.replace(
+        cfg,
+        mail_subject=cfg.motion_mail_subject,
+        ntfy_title=cfg.motion_ntfy_title,
+        ntfy_priority=cfg.motion_ntfy_priority,
+    )
+    channels = build_channels(motion_cfg, cfg.motion_channels)
+    return Notifier(
+        channels,
+        cfg.motion_alert_text,
+        cooldown=cfg.motion_alert_cooldown,
+        max_per_day=cfg.motion_alert_max_per_day,
+        retry_for=cfg.alert_retry_for,
+        name="motion",
     )
 
 

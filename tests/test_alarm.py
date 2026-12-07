@@ -57,3 +57,9 @@ def test_new_alarm_needs_full_streak_again():
 
 def test_off_threshold_not_negative():
     assert make(threshold=0.05, clear_margin=0.1).off_threshold == 0.0
+
+
+def test_name_in_log(caplog):
+    alarm = make(alarm_frames=1, name="Motion alarm")
+    alarm.update(1.0)
+    assert "Motion alarm state -> INTRUSION" in caplog.text

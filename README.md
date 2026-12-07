@@ -65,6 +65,16 @@ Connect the Coral directly to a USB 3 port (no hub) and use the official 5 A PSU
 | `NTFY_TOPIC` / `NTFY_TOKEN` | empty | ntfy topic (long, random) and optional access token, set in `secrets/ntfy.env` |
 | `NTFY_URL` / `NTFY_PRIORITY` | `https://ntfy.sh` / `5` | ntfy server, notification priority 1–5 (5 = urgent) |
 | `NTFY_IMAGE` | `0` | `1` = attach the snapshot to ntfy too (by default it goes only by e-mail) |
+| `MOTION` | `1` | motion detection, a second alarm next to the person alarm |
+| `MOTION_CHANNELS` | `mail,telegram,ntfy` | alert channels for motion (`none` = only record) |
+| `MOTION_FRAMES` / `MOTION_CLEAR_FRAMES` | `3` / `10` | consecutive motion / still frames to raise / clear the motion alarm |
+| `MOTION_MIN_AREA` / `MOTION_MAX_AREA` | `0.005` / `0.5` | smallest moving region / largest change before it counts as lighting (fractions of the frame) |
+| `MOTION_THRESHOLD` / `MOTION_TEXTURE` | `0.5` / `5` | correlation below which a region changed / contrast a region needs to be compared |
+| `MOTION_LEARN` / `MOTION_WIDTH` | `0.05` / `320` | background learning rate per frame / analysis width |
+| `MOTION_RECORD` | `1` | motion while armed also records a clip |
+| `MOTION_ALERT_TEXT` / `MOTION_MAIL_SUBJECT` / `MOTION_NTFY_TITLE` | `SentinelPi: wykryto ruch {time}` / `SentinelPi: ruch {time}` / `SentinelPi: ruch` | motion alert texts |
+| `MOTION_NTFY_PRIORITY` | `4` | ntfy priority of motion alerts (the person alarm is 5) |
+| `MOTION_ALERT_COOLDOWN` / `MOTION_ALERT_MAX_PER_DAY` | `600` / `20` | motion alerts: seconds between them / per day (separate from the person alarm) |
 
 ## Arming and disarming (web panel)
 With `PANEL_PIN` set, `http://<pi>:8080/` asks for the PIN and shows the state, **Uzbrój** / **Rozbrój**
@@ -72,9 +82,13 @@ buttons and the preview.
 
 | State | Detection | Recording | Alerts |
 |---|---|---|---|
-| `DISARMED` | runs (preview) | no | no |
-| `ARMING` (`EXIT_DELAY`, 30 s) | runs | no | no - time to leave and lock the door |
-| `ARMED` | runs | yes, from the first detection | at once (or after `ENTRY_DELAY` unless disarmed) |
+| `DISARMED` | runs (preview) | no, nothing is uploaded | no |
+| `ARMING` (`EXIT_DELAY`, 30 s) | runs | no - time to leave and lock the door | no |
+| `ARMED` | runs | yes, from the first detection (person or motion) | at once (or after `ENTRY_DELAY` unless disarmed) |
+
+Only an armed system records: disarming (or arming again) ends a running clip at once, without
+the post-roll, and drops the pre-roll buffer, so no clip and no upload contains the disarmed time
+or the exit delay. Clips finished while armed still wait in the outbox and are uploaded later.
 
 - **Leaving:** open the panel on the phone, press **Uzbrój**, leave within 30 s. A person still in
   view when the exit delay ends triggers the alert.
@@ -99,6 +113,24 @@ Security:
 - The panel is plain HTTP: the PIN is as private as the Wi-Fi it travels over (WPA2/WPA3, strong
   password). To use it from outside the camper, connect through a VPN (e.g. WireGuard or Teltonika
   RMS VPN on the router); never forward port 8080 to the internet.
+
+## Motion detection
+A second alarm next to the person alarm, with its own alerts (`MOTION_CHANNELS`, ntfy priority 4,
+own cooldown and daily limit). Frames are compared with a slowly learnt background by their
+structure, not their brightness (local normalised cross-correlation, `app/motion.py`), so these
+are **not** motion:
+- a lamp switched on or off, clouds, sunset, camera exposure changes (brightness scaled or shifted),
+- a smooth beam or spot of light, a gradual shadow,
+- a flash or headlights that saturate part of the image (clipped regions are skipped),
+- a light switched on in a dark room (brightness step over x1.4, or over 50 % of the frame changed
+  at once: the background is reset).
+
+A single-frame flash never raises the alarm, which needs `MOTION_FRAMES` (3) motion frames in a row;
+regions under 0.5 % of the frame (insects, noise) are ignored; something that moved and stays still
+is learnt into the background within a few seconds. Known limit: the sharp edge of a moving shadow
+(e.g. a window frame lit by passing headlights) changes the pattern and can still look like motion;
+raise `MOTION_FRAMES` or `MOTION_MIN_AREA` if it happens. The preview shows motion regions in yellow,
+`MOTION` while the motion alarm is on and `light change` for an ignored lighting change.
 
 ## Intrusion clips and Google Drive upload
 When `INTRUSION` is raised and a person is detected, the app saves to `recordings/`:
@@ -276,7 +308,7 @@ Using the Coral directly on the host also needs the system library `libedgetpu1-
 ## Code layout
 `app/main.py` (loop) · `camera.py` (threaded capture, latest frame only) · `detector.py`
 (Edge TPU models, common `predict() -> person_score`) · `alarm.py` (hysteresis state machine) ·
-`arming.py` (armed / disarmed, exit and entry delay) · `auth.py` (panel PIN, sessions) ·
+`arming.py` (armed / disarmed, exit and entry delay) · `motion.py` (lighting-robust motion detection) · `auth.py` (panel PIN, sessions) ·
 `overlay.py` · `outputs.py` (web panel, MJPEG) · `recorder.py` (pre/post-roll clips, ffmpeg) ·
 `uploader.py` (outbox → Apps Script) · `notifier.py` (alert dispatch, CLI) · `alerts/` (`sms.py` Teltonika,
 `mail.py` via Apps Script, `telegram.py` bot, `ntfy.py` push) · `config.py`; `tools/drive_upload.gs` (Drive and e-mail endpoint)

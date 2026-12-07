@@ -10,7 +10,8 @@ INTRUSION = "INTRUSION"
 
 
 class Alarm:
-    def __init__(self, threshold, alarm_frames, clear_frames, clear_margin):
+    def __init__(self, threshold, alarm_frames, clear_frames, clear_margin, name="Alarm"):
+        self.name = name
         self.on_threshold = threshold
         self.off_threshold = max(0.0, threshold - clear_margin)
         self.alarm_frames = alarm_frames
@@ -35,5 +36,5 @@ class Alarm:
     def _set(self, state, score):
         self.state, self.since = state, time.time()
         self._hits = self._misses = 0
-        log.warning("Alarm state -> %s (score %.2f)", state, score)
+        log.warning("%s state -> %s (score %.2f)", self.name, state, score)
         return state
