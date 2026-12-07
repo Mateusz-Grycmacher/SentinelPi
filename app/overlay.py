@@ -11,7 +11,7 @@ YELLOW = (0, 255, 255)
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
 
-def draw(frame, result, alarm, threshold, cam_fps, inf_fps):
+def draw(frame, result, alarm, threshold, cam_fps, inf_fps, recording=False, pending=0):
     h, w = frame.shape[:2]
     alarm_on = alarm.state == INTRUSION
     color = RED if alarm_on else GREEN
@@ -37,6 +37,12 @@ def draw(frame, result, alarm, threshold, cam_fps, inf_fps):
     cv2.rectangle(frame, (bx0, by), (bx0 + int((bx1 - bx0) * result.person_score), by + 6), color, -1)
     tx = bx0 + int((bx1 - bx0) * threshold)
     cv2.line(frame, (tx, by - 3), (tx, by + 9), YELLOW, 2)
+
+    if recording:
+        cv2.circle(frame, (w - 70, 30), 9, RED, -1)
+        cv2.putText(frame, "REC", (w - 55, 38), FONT, 0.7, RED, 2)
+    if pending:
+        cv2.putText(frame, f"upload queue: {pending}", (w - 230, h - 20), FONT, 0.6, YELLOW, 2)
 
     if alarm_on:
         cv2.rectangle(frame, (0, 0), (w - 1, h - 1), RED, 6)

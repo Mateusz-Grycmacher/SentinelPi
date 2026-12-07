@@ -1,7 +1,7 @@
 """Runtime configuration read from environment variables."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 def _env(name, default, cast=str):
@@ -11,6 +11,10 @@ def _env(name, default, cast=str):
 
 def _int_tuple(value):
     return tuple(int(v) for v in value.replace(" ", "").split(",") if v)
+
+
+def _bool(value):
+    return value.strip().lower() in ("1", "true", "yes", "on")
 
 
 @dataclass(frozen=True)
@@ -32,6 +36,20 @@ class Config:
     stream_port: int = 8080
     jpeg_quality: int = 80
 
+    record: bool = True  # save intrusion clips
+    record_dir: str = "/app/recordings"
+    record_fps: float = 5.0
+    record_width: int = 960
+    record_crf: int = 28  # H.264 quality, higher = smaller file
+    pre_roll: float = 5.0  # seconds before the first detection
+    post_roll: float = 10.0  # seconds after the last detection
+    max_clip: float = 30.0  # longer intrusions are split into parts of this length
+    keep_uploaded_mb: int = 1000  # local copies of uploaded files kept up to this size
+
+    upload_url: str = ""  # Apps Script web app /exec URL
+    upload_secret: str = field(default="", repr=False)
+    upload_timeout: float = 120.0
+
     @classmethod
     def from_env(cls):
         return cls(
@@ -48,4 +66,16 @@ class Config:
             clear_margin=_env("CLEAR_MARGIN", cls.clear_margin, float),
             stream_port=_env("STREAM_PORT", cls.stream_port, int),
             jpeg_quality=_env("JPEG_QUALITY", cls.jpeg_quality, int),
+            record=_env("RECORD", cls.record, _bool),
+            record_dir=_env("RECORD_DIR", cls.record_dir),
+            record_fps=_env("RECORD_FPS", cls.record_fps, float),
+            record_width=_env("RECORD_WIDTH", cls.record_width, int),
+            record_crf=_env("RECORD_CRF", cls.record_crf, int),
+            pre_roll=_env("PRE_ROLL", cls.pre_roll, float),
+            post_roll=_env("POST_ROLL", cls.post_roll, float),
+            max_clip=_env("MAX_CLIP", cls.max_clip, float),
+            keep_uploaded_mb=_env("KEEP_UPLOADED_MB", cls.keep_uploaded_mb, int),
+            upload_url=_env("UPLOAD_URL", cls.upload_url),
+            upload_secret=_env("UPLOAD_SECRET", cls.upload_secret),
+            upload_timeout=_env("UPLOAD_TIMEOUT", cls.upload_timeout, float),
         )

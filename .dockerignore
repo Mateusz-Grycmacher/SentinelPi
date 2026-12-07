@@ -7,3 +7,5 @@ models/
 uv.lock
 pyproject.toml
 data/
+recordings/
+secrets/

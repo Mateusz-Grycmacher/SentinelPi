@@ -14,5 +14,7 @@ services:
       - /run/udev:/run/udev:ro       # libcamera device enumeration
       - ./app:/app/app
       - ./models:/app/models:ro
+      - ./recordings:/app/recordings
+      - /etc/localtime:/etc/localtime:ro  # local time in clip names and timestamps
     environment:
       CAMERA_SOURCE: picamera2

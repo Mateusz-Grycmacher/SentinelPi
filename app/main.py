@@ -7,11 +7,13 @@ import time
 import cv2
 
 from . import overlay
-from .alarm import Alarm
+from .alarm import INTRUSION, Alarm
 from .camera import create_camera
 from .config import Config
 from .detector import create_detector
 from .outputs import MjpegServer
+from .recorder import Recorder
+from .uploader import Uploader
 
 log = logging.getLogger("sentinelpi")
 
@@ -45,6 +47,20 @@ def main():
 
     detector = create_detector(cfg)
     alarm = Alarm(cfg.threshold, cfg.alarm_frames, cfg.clear_frames, cfg.clear_margin)
+    uploader = Uploader(cfg.record_dir, cfg.upload_url, cfg.upload_secret, cfg.upload_timeout, cfg.keep_uploaded_mb)
+    recorder = None
+    if cfg.record:
+        recorder = Recorder(
+            cfg.record_dir,
+            fps=cfg.record_fps,
+            width=cfg.record_width,
+            pre_roll=cfg.pre_roll,
+            post_roll=cfg.post_roll,
+            max_clip=cfg.max_clip,
+            crf=cfg.record_crf,
+            on_file=uploader.notify,
+        )
+    uploader.start()
     stream = MjpegServer(cfg.stream_port, cfg.jpeg_quality).start()
     camera = create_camera(cfg).start()
 
@@ -61,11 +77,27 @@ def main():
             meter.tick()
 
             frame_bgr = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR)
-            overlay.draw(frame_bgr, result, alarm, cfg.threshold, camera.fps, meter.value)
+            if recorder:
+                # Clean frame (only boxes + timestamp), before the preview overlay is drawn on it.
+                detected = result.person_score >= cfg.threshold
+                recorder.push(frame_bgr, result.boxes, detected, alarm.state == INTRUSION)
+            overlay.draw(
+                frame_bgr,
+                result,
+                alarm,
+                cfg.threshold,
+                camera.fps,
+                meter.value,
+                recording=bool(recorder and recorder.recording),
+                pending=uploader.pending,
+            )
 
             stream.publish(frame_bgr)
     finally:
         camera.stop()
+        if recorder:
+            recorder.close()
+        uploader.stop()
         stream.close()
         log.info("Stopped")
 

@@ -19,6 +19,13 @@ services:
       - /dev/bus/usb:/dev/bus/usb
       - ./app:/app/app
       - ./models:/app/models:ro
+      - ./recordings:/app/recordings
+      - /etc/localtime:/etc/localtime:ro  # local time in clip names and timestamps
+
+    # UPLOAD_URL / UPLOAD_SECRET for the Google Drive upload (see README), not committed
+    env_file:
+      - path: ./secrets/upload.env
+        required: false
 
     ports:
       - "8080:8080"
@@ -34,3 +41,9 @@ services:
       ALARM_FRAMES: "3"
       CLEAR_FRAMES: "10"
       STREAM_PORT: "8080"
+      RECORD: "1"
+      RECORD_FPS: "5"
+      RECORD_WIDTH: "960"
+      PRE_ROLL: "5"
+      POST_ROLL: "10"
+      MAX_CLIP: "30"

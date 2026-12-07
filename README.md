@@ -39,6 +39,49 @@ Connect the Coral directly to a USB 3 port (no hub) and use the official 5 A PSU
 | `CLEAR_MARGIN` | `0.1` | hysteresis |
 | `TTA_ROTATIONS` | empty | extra passes on rotated frames, e.g. `90` (benchmark: hurts, more false positives) |
 | `STREAM_PORT` | `8080` | MJPEG port |
+| `RECORD` | `1` | save intrusion clips |
+| `RECORD_FPS` / `RECORD_WIDTH` / `RECORD_CRF` | `5` / `960` / `28` | clip frame rate, width and H.264 quality (higher CRF = smaller file) |
+| `PRE_ROLL` / `POST_ROLL` | `5` / `10` | seconds before the first and after the last detection |
+| `MAX_CLIP` | `30` | longer intrusions are split into parts of this length (seconds) |
+| `KEEP_UPLOADED_MB` | `1000` | local copies of already uploaded files kept up to this size |
+| `UPLOAD_URL` / `UPLOAD_SECRET` | empty | Apps Script web app, set in `secrets/upload.env` |
+
+## Intrusion clips and Google Drive upload
+When `INTRUSION` is raised and a person is detected, the app saves to `recordings/`:
+- `<YYYYmmdd-HHMMSS>_alarm.jpg` – snapshot at the alarm, uploaded first,
+- `<YYYYmmdd-HHMMSS>_pNN.mp4` – H.264 clip at `RECORD_FPS` from `PRE_ROLL` s before the first detection
+  to `POST_ROLL` s after the last one, split every `MAX_CLIP` s so parts leave the device during the intrusion.
+
+Clips are fragmented MP4: a clip cut by a power loss stays playable and is queued on the next start.
+Files wait in `recordings/outbox/` until uploaded (retries with backoff, survives Wi-Fi drops and restarts),
+then move to `recordings/uploaded/`.
+
+The upload goes through a Google Apps Script web app running as the Drive owner, restricted twice:
+- the script has only the `drive.file` scope (`tools/appsscript.json`), so it can access only the files
+  and folder it created itself, never the rest of the Drive,
+- every request is signed with HMAC-SHA256 (timestamp, random nonce, file name, type and SHA-256);
+  the secret never leaves the device, a captured request cannot be replayed or altered, and unsigned
+  requests are rejected before the Drive is touched. The device clock must be right (NTP, ±5 min),
+- the device can only **create** files in that folder: it cannot list, read or delete anything,
+  so a stolen device cannot remove the evidence,
+- a daily limit (500 files / 1 GB, `MAX_FILES_PER_DAY` / `MAX_BYTES_PER_DAY` in the script) stops a stolen
+  secret from flooding the Drive; over the limit, files wait in the outbox and are retried.
+
+The web app URL is public by nature (Apps Script has no IP filter), so keep it in `secrets/upload.env` only.
+If the URL or secret leaks: delete the `SECRET` script property and run `setup` again, and/or create a new deployment.
+
+1. https://script.google.com → *New project*. *Project Settings* → enable *Show "appsscript.json" manifest
+   file in editor*, replace its content with `tools/appsscript.json` and paste `tools/drive_upload.gs` into `Code.gs`.
+2. Select `setup` and run it once. The consent screen must ask only for *"See, edit, create and delete only
+   the specific Google Drive files you use with this app"* (Google shows "app not verified" – it is your own
+   script: *Advanced → Go to …*). `setup` creates the `SentinelPi` folder and a secret; copy the secret from
+   *Project Settings → Script properties → SECRET* (it is not printed, execution logs are stored).
+3. *Deploy → New deployment → Web app*: execute as **Me**, access **Anyone**. Copy the `/exec` URL.
+4. `cp secrets/upload.env.example secrets/upload.env` and fill in `UPLOAD_URL` and `UPLOAD_SECRET`.
+5. Test: `docker compose run --rm person-detector python3 -m app.uploader test` – a
+   `connection-test_*.txt` file appears in the Drive folder.
+
+After changing the script: *Deploy → Manage deployments → Edit → Version: New version* (the URL stays the same).
 
 ## Local Python environment (uv)
 `pyproject.toml` mirrors the container: Python 3.11, numpy 1.x, OpenCV headless and the
@@ -55,7 +98,8 @@ Using the Coral directly on the host also needs the system library `libedgetpu1-
 ## Code layout
 `app/main.py` (loop) · `camera.py` (threaded capture, latest frame only) · `detector.py`
 (Edge TPU models, common `predict() -> person_score`) · `alarm.py` (hysteresis state machine) ·
-`overlay.py` · `outputs.py` (MJPEG server) · `config.py`
+`overlay.py` · `outputs.py` (MJPEG server) · `recorder.py` (pre/post-roll clips, ffmpeg) ·
+`uploader.py` (outbox → Apps Script) · `config.py`; `tools/drive_upload.gs` (Drive endpoint)
 
 ## Model evaluation
 `tools/build_eval_set.py` builds a person / not_person test set from COCO val2017
