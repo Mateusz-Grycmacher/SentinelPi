@@ -1,0 +1,36 @@
+# Dev setup (laptop). Preview: http://localhost:8080/
+services:
+  person-detector:
+    build:
+      context: .
+      args:
+        WITH_PICAMERA2: "0"
+    image: sentinelpi:dev
+    container_name: person-detector
+    restart: "no"
+    # Needed for the Coral: on the first inference it re-enumerates on USB
+    # (1a6e:089a -> 18d1:9302), so /dev/bus/usb is mounted as a volume.
+    privileged: true
+
+    devices:
+      - /dev/video0:/dev/video0
+
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+      - ./app:/app/app
+      - ./models:/app/models:ro
+
+    ports:
+      - "8080:8080"
+
+    environment:
+      CAMERA_SOURCE: opencv
+      CAMERA_DEVICE: /dev/video0
+      CAMERA_WIDTH: "1280"
+      CAMERA_HEIGHT: "720"
+      MODEL_PATH: /app/models/ssdlite_mobiledet_coco_qat_postprocess_edgetpu.tflite
+      TTA_ROTATIONS: ""
+      THRESHOLD: "0.5"
+      ALARM_FRAMES: "3"
+      CLEAR_FRAMES: "10"
+      STREAM_PORT: "8080"

@@ -1,0 +1,74 @@
+"""SentinelPi main loop: camera -> Edge TPU model -> alarm -> outputs."""
+
+import logging
+import signal
+import time
+
+import cv2
+
+from . import overlay
+from .alarm import Alarm
+from .camera import create_camera
+from .config import Config
+from .detector import create_detector
+from .outputs import MjpegServer
+
+log = logging.getLogger("sentinelpi")
+
+
+class RateMeter:
+    def __init__(self):
+        self.count, self.start, self.value = 0, time.monotonic(), 0.0
+
+    def tick(self):
+        self.count += 1
+        elapsed = time.monotonic() - self.start
+        if elapsed >= 1.0:
+            self.value = self.count / elapsed
+            self.count, self.start = 0, time.monotonic()
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    cfg = Config.from_env()
+    log.info("Config: %s", cfg)
+
+    stop = False
+
+    def _on_signal(signum, _frame):
+        nonlocal stop
+        log.info("Received signal %d, stopping", signum)
+        stop = True
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+
+    detector = create_detector(cfg)
+    alarm = Alarm(cfg.threshold, cfg.alarm_frames, cfg.clear_frames, cfg.clear_margin)
+    stream = MjpegServer(cfg.stream_port, cfg.jpeg_quality).start()
+    camera = create_camera(cfg).start()
+
+    meter = RateMeter()
+    seq = 0
+    try:
+        while not stop:
+            # The camera thread keeps only the newest frame, so every loop
+            # iteration processes a fresh frame and the loop runs at
+            # min(camera fps, inference fps).
+            seq, frame_rgb = camera.read(seq)
+            result = detector.predict(frame_rgb)
+            alarm.update(result.person_score)
+            meter.tick()
+
+            frame_bgr = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR)
+            overlay.draw(frame_bgr, result, alarm, cfg.threshold, camera.fps, meter.value)
+
+            stream.publish(frame_bgr)
+    finally:
+        camera.stop()
+        stream.close()
+        log.info("Stopped")
+
+
+if __name__ == "__main__":
+    main()

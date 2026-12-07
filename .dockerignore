@@ -1,0 +1,9 @@
+.git
+.idea
+.venv
+**/__pycache__
+models/
+*.md
+uv.lock
+pyproject.toml
+data/

@@ -1,3 +1,6 @@
+# Local dirs
+/packages
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -221,3 +224,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local datasets / eval results
+/data/
+
+# Models are downloaded with tools/download_models.sh, not committed
+/models/*.tflite
+/app/models/
+
+# IDE
+.idea/
