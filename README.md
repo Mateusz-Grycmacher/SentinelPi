@@ -88,10 +88,16 @@ After changing the script: *Deploy → Manage deployments → Edit → Version: 
 feranick `tflite-runtime` / `pycoral` wheels (Linux x86_64 / aarch64).
 
 ```bash
-uv sync                    # runtime + dev tools (ruff)
+uv sync                    # runtime + dev tools (pytest, ruff)
 uv sync --group train      # + TensorFlow 2.17 for training / conversion
-uv run ruff check app tools && uv run ruff format app tools
+uv run pytest              # unit tests
+uv run ruff check app tools tests && uv run ruff format app tools tests
 ```
+The tests need neither a Coral nor a camera: the Edge TPU interpreter, the camera and the Apps Script
+endpoint are replaced by fakes (`tests/test_uploader.py` runs a local HTTP server that applies the same
+signature, timestamp and replay checks as `tools/drive_upload.gs`). The ffmpeg test of `ClipWriter` is
+skipped when `ffmpeg` is not installed; everything runs inside the container with:
+`docker run --rm -v $PWD:/src:ro sentinelpi:dev sh -c "cp -r /src /w && cd /w && pip install -q --break-system-packages pytest && python3 -m pytest -p no:cacheprovider"`
 Using the Coral directly on the host also needs the system library `libedgetpu1-std`
 (`16.0TF2.17.1`, ubuntu24.04 build from github.com/feranick/libedgetpu); otherwise run on the TPU via Docker.
 
